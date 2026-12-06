@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { NavLink, Link, useNavigate } from "react-router-dom";
 import { signOut } from "../../services/auth";
+import { settingsApi } from "../../services/integrations";
 import { DEMO } from "../../services/api";
 import { Button } from "../forms/Button";
 import { NotificationBell } from "../navigation/NotificationBell";
 import "./AppShell.css";
 
-type NavGroup = { label: string; items: { to: string; label: string; end?: boolean }[] };
+type NavItem = { to: string; label: string; end?: boolean; adminOnly?: boolean };
+type NavGroup = { label: string; items: NavItem[] };
 
 const GROUPS: NavGroup[] = [
   {
@@ -25,6 +27,7 @@ const GROUPS: NavGroup[] = [
       { to: "/publishing", label: "Publishing queue" },
       { to: "/calendar", label: "Content calendar" },
       { to: "/analytics", label: "Analytics" },
+      { to: "/owner", label: "Owner panel", adminOnly: true },
     ],
   },
   {
@@ -32,7 +35,6 @@ const GROUPS: NavGroup[] = [
     items: [
       { to: "/social-accounts", label: "Social accounts" },
       { to: "/integrations", label: "API integrations" },
-      { to: "/owner", label: "Owner panel" },
       { to: "/ai-settings", label: "AI settings" },
       { to: "/usage", label: "Usage & billing" },
       { to: "/settings", label: "Account settings" },
@@ -43,6 +45,18 @@ const GROUPS: NavGroup[] = [
 export function AppShell({ children, email }: { children: React.ReactNode; email?: string | null }) {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
+  // Role comes from the API, not from the token: hiding a nav item is a courtesy, the server
+  // still enforces every admin route. Unknown role hides admin items rather than showing them.
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  useEffect(() => {
+    if (DEMO) return;
+    let alive = true;
+    settingsApi.profile()
+      .then((p) => { if (alive) setIsAdmin(p.role === "admin" || p.role === "owner"); })
+      .catch(() => { if (alive) setIsAdmin(false); });
+    return () => { alive = false; };
+  }, []);
 
   return (
     <div className="shell">
@@ -58,7 +72,7 @@ export function AppShell({ children, email }: { children: React.ReactNode; email
             <div className="nav-group" key={group.label}>
               <div className="nav-group__label">{group.label}</div>
               <div className="nav-group__items">
-                {group.items.map((item) => (
+                {group.items.filter((item) => !item.adminOnly || isAdmin).map((item) => (
                   <NavLink
                     key={item.to}
                     to={item.to}
