@@ -1,52 +1,97 @@
-import { createClient, type Session, type User } from "@supabase/supabase-js";
-import { DEMO, setTokenProvider } from "./api";
+import { FirebaseError } from "firebase/app";
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut as firebaseSignOut,
+  updateProfile,
+  type User,
+} from "firebase/auth";
+import { auth, googleProvider, syncUserProfile } from "../firebase";
+import { setTokenProvider } from "./api";
 
-const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const anon = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+setTokenProvider(async () => (auth.currentUser ? auth.currentUser.getIdToken() : null));
 
-export const supabase = !DEMO && url && anon ? createClient(url, anon) : null;
-
-if (supabase) setTokenProvider(async () => (await supabase.auth.getSession()).data.session?.access_token ?? null);
-
-const DEMO_SESSION: { user: { id: string; email: string } | null } = { user: null };
+function formatAuthError(error: unknown): Error {
+  if (error instanceof FirebaseError) {
+    switch (error.code) {
+      case "auth/invalid-credential":
+      case "auth/wrong-password":
+      case "auth/user-not-found":
+        return new Error("Invalid email or password.");
+      case "auth/email-already-in-use":
+        return new Error("An account with this email already exists. Try signing in instead.");
+      case "auth/weak-password":
+        return new Error("Password must be at least 6 characters.");
+      case "auth/invalid-email":
+        return new Error("Enter a valid email address.");
+      case "auth/too-many-requests":
+        return new Error("Too many attempts. Please wait a moment and try again.");
+      case "auth/popup-closed-by-user":
+        return new Error("Google sign-in popup was closed before finishing.");
+      case "auth/popup-blocked":
+        return new Error("Pop-up was blocked by your browser. Please allow pop-ups and try again.");
+      case "auth/operation-not-allowed":
+        return new Error(
+          "Email/Password sign-in is not enabled in Firebase Authentication yet. Enable it in Firebase Console (Authentication → Sign-in method) or use Continue with Google.",
+        );
+      default:
+        return new Error(error.message);
+    }
+  }
+  return error instanceof Error ? error : new Error("Authentication failed.");
+}
 
 export async function getSession(): Promise<{ user: { id: string; email: string } } | null> {
-  if (DEMO) {
-    const raw = localStorage.getItem("clipforge-user");
-    return raw ? { user: JSON.parse(raw) } : null;
-  }
-  const { data } = await supabase!.auth.getSession();
-  return data.session ? { user: { id: data.session.user.id, email: data.session.user.email ?? "" } } : null;
+  await auth.authStateReady();
+  const user = auth.currentUser;
+  if (!user) return null;
+  return { user: { id: user.uid, email: user.email ?? "" } };
 }
 
-export async function signIn(email: string, password: string) {
-  if (DEMO) {
-    const user = { id: "demo-user", email };
-    localStorage.setItem("clipforge-user", JSON.stringify(user));
-    DEMO_SESSION.user = user;
-    return { user };
+export async function signIn(email: string, password: string): Promise<{ user: User }> {
+  try {
+    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    void syncUserProfile(cred.user, "password").catch((e) => console.warn("Profile sync skipped:", e));
+    return { user: cred.user };
+  } catch (error) {
+    throw formatAuthError(error);
   }
-  const { data, error } = await supabase!.auth.signInWithPassword({ email, password });
-  if (error) throw new Error(error.message);
-  return { user: data.user as User, session: data.session as Session };
 }
 
-export async function signUp(email: string, password: string, name?: string) {
-  if (DEMO) return signIn(email, password);
-  const { data, error } = await supabase!.auth.signUp({
-    email, password, options: { data: { full_name: name ?? email.split("@")[0] } },
+export async function signUp(email: string, password: string, name?: string): Promise<{ user: User }> {
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    const displayName = (name?.trim() || email.split("@")[0]).slice(0, 120);
+    if (displayName) {
+      await updateProfile(cred.user, { displayName });
+    }
+    void sendEmailVerification(cred.user).catch(() => {});
+    void syncUserProfile(cred.user, "password").catch((e) => console.warn("Profile sync skipped:", e));
+    return { user: cred.user };
+  } catch (error) {
+    throw formatAuthError(error);
+  }
+}
+
+export async function signInWithGoogle(): Promise<{ user: User }> {
+  try {
+    const cred = await signInWithPopup(auth, googleProvider);
+    void syncUserProfile(cred.user, "google").catch((e) => console.warn("Profile sync skipped:", e));
+    return { user: cred.user };
+  } catch (error) {
+    throw formatAuthError(error);
+  }
+}
+
+export async function signOut(): Promise<void> {
+  await firebaseSignOut(auth);
+}
+
+export function onAuthChange(cb: (email: string | null) => void): () => void {
+  return onAuthStateChanged(auth, (user) => {
+    cb(user?.email ?? null);
   });
-  if (error) throw new Error(error.message);
-  return data;
-}
-
-export async function signOut() {
-  if (DEMO) { localStorage.removeItem("clipforge-user"); return; }
-  await supabase!.auth.signOut();
-}
-
-export function onAuthChange(cb: (email: string | null) => void) {
-  if (DEMO) return () => {};
-  const { data } = supabase!.auth.onAuthStateChange((_e, session) => cb(session?.user.email ?? null));
-  return () => data.subscription.unsubscribe();
 }

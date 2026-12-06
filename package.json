@@ -5,12 +5,19 @@
   "description": "Cloud AI video clipper SaaS — monorepo",
   "workspaces": ["frontend", "backend"],
   "scripts": {
-    "dev": "concurrently -n api,web -c cyan,magenta \"npm:dev:api\" \"npm:dev:web\"",
+    "dev": "npm run dev --workspace=frontend",
     "dev:api": "npm --prefix backend run dev",
     "dev:web": "npm --prefix frontend run dev",
     "build": "npm --prefix backend run build && npm --prefix frontend run build",
     "db:migrate": "psql \"$DATABASE_URL\" -f database/migrations/001_init.sql -f database/policies/001_rls.sql",
     "worker": "cd worker && python -m app.main"
   },
-  "devDependencies": { "concurrently": "^9.1.0" }
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  },
+  "dependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "eslint": "^10.16.0",
+    "firebase": "^13.4.0"
+  }
 }

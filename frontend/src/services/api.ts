@@ -17,8 +17,26 @@ import type { Clip, ClipSettings, Job, Project, Source } from "../types";
  * Development behaviour is unchanged (no backend configured ⇒ demo), and `VITE_ALLOW_DEMO=true`
  * keeps the documented public-preview deployment working.
  */
+function isValidHttpUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+const rawSupabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+const rawSupabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+
 const hasBackendConfig = Boolean(
-  import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY,
+  isValidHttpUrl(rawSupabaseUrl) &&
+    typeof rawSupabaseAnonKey === "string" &&
+    rawSupabaseAnonKey.trim().length > 0 &&
+    rawSupabaseAnonKey.trim() !== "undefined",
 );
 
 export const DEMO =

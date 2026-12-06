@@ -1,23 +1,24 @@
-import { createClient, type RedisClientType } from "redis";
-import { env } from "./env.js";
-import { logger } from "../utils/logger.js";
+// MOCKED — in-memory, data lost on container sleep
+const store = new Map<string, string | number>();
 
-let client: RedisClientType | null = null;
-
-/** Optional: Redis is only a wake-up signal. Postgres (ac_jobs) is the source of truth. */
-export async function getRedis(): Promise<RedisClientType | null> {
-  if (!env.redisUrl) return null;
-  if (client?.isOpen) return client;
-  try {
-    client = createClient({ url: env.redisUrl }) as RedisClientType;
-    client.on("error", (e) => logger.warn({ err: String(e) }, "redis error"));
-    await client.connect();
-    return client;
-  } catch (e) {
-    logger.warn({ err: String(e) }, "redis unavailable; falling back to DB polling");
-    client = null;
-    return null;
-  }
-}
+export const redis = {
+  get: async (k: string) => store.get(k) ?? null,
+  set: async (k: string, v: string | number) => {
+    store.set(k, v);
+    return "OK";
+  },
+  del: async (k: string) => store.delete(k),
+  incr: async (k: string) => {
+    const n = (Number(store.get(k)) || 0) + 1;
+    store.set(k, n);
+    return n;
+  },
+  publish: async (_channel: string, _message: string) => 0,
+};
 
 export const QUEUE_CHANNEL = "ac:jobs:new";
+
+/** Optional: Redis is only a wake-up signal. Postgres (ac_jobs) is the source of truth. */
+export async function getRedis() {
+  return redis;
+}

@@ -1,10 +1,9 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { signIn, signUp } from "../../services/auth";
-import { DEMO } from "../../services/api";
+import { signIn, signInWithGoogle, signUp } from "../../services/auth";
 import { Button } from "../../components/forms/Button";
 import { Field } from "../../components/forms/Field";
-import { InlineError, InlineNote } from "../../components/feedback/States";
+import { InlineError } from "../../components/feedback/States";
 import "./Auth.css";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -31,12 +30,22 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
     if (!valid) return;
     setBusy(true); setErr(null);
     try {
-      if (isSignup) await signUp(email, password, name);
-      else await signIn(email, password);
-      onAuth?.(email);
+      const res = isSignup ? await signUp(email, password, name) : await signIn(email, password);
+      onAuth?.(res.user.email ?? email);
       nav("/overview");
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not complete sign-in");
+    } finally { setBusy(false); }
+  }
+
+  async function googleAuth() {
+    setBusy(true); setErr(null);
+    try {
+      const res = await signInWithGoogle();
+      onAuth?.(res.user.email ?? "");
+      nav("/overview");
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not complete Google sign-in");
     } finally { setBusy(false); }
   }
 
@@ -66,6 +75,20 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
           <p className="auth__sub">
             {isSignup ? "Start with the free plan — no card required." : "Welcome back. Your projects and queue are waiting."}
           </p>
+
+          <Button type="button" variant="secondary" block disabled={busy} onClick={googleAuth}>
+            <span className="auth__google">
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden>
+                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+                <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+              </svg>
+              <span>{isSignup ? "Sign up with Google" : "Continue with Google"}</span>
+            </span>
+          </Button>
+
+          <div className="auth__divider"><span>or</span></div>
 
           <form className="auth__form" onSubmit={submit} noValidate>
             {isSignup && (
@@ -97,15 +120,6 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
               {busy ? "Please wait…" : isSignup ? "Create account" : "Sign in"}
             </Button>
           </form>
-
-          {DEMO && (
-            <div className="mt-3">
-              <InlineNote>
-                Demo mode: the backend is not configured, so sign-in accepts any email and data is
-                simulated locally.
-              </InlineNote>
-            </div>
-          )}
 
           <p className="auth__switch">
             {isSignup ? "Already have an account? " : "New to ClipForge? "}

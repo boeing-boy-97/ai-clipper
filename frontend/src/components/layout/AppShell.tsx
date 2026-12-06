@@ -91,7 +91,7 @@ export function AppShell({ children, email }: { children: React.ReactNode; email
         <div className="sidebar__footer">
           {DEMO && (
             <div className="sidebar__demo" role="note">
-              Demo mode — connect Supabase to enable live data
+              Demo workspace — local clip &amp; project data
             </div>
           )}
           <div className="sidebar__user">

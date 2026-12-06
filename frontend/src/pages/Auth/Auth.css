@@ -31,6 +31,14 @@
 .auth__title { font-size: var(--fs-xl); font-weight: 640; letter-spacing: -0.02em; margin: 0 0 4px; }
 .auth__sub { margin: 0 0 var(--s-6); font-size: var(--fs-sm); color: var(--text-muted); }
 .auth__form { display: flex; flex-direction: column; gap: var(--s-4); }
+.auth__google { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.auth__divider {
+  display: flex; align-items: center; gap: var(--s-3);
+  margin: var(--s-4) 0; color: var(--text-muted); font-size: var(--fs-xs);
+}
+.auth__divider::before, .auth__divider::after {
+  content: ""; flex: 1; height: 1px; background: var(--border);
+}
 .auth__switch { margin: var(--s-5) 0 0; font-size: var(--fs-sm); color: var(--text-muted); }
 .auth__foot { font-size: var(--fs-xs); color: var(--text-muted); text-align: center; max-width: 400px; margin: 0; }
 
