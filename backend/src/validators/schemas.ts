@@ -1,0 +1,72 @@
+import { z } from "zod";
+import { limits } from "../config/env.js";
+
+const settingsObject = z.object({
+  clip_count: z.number().int().min(1).max(limits.clipsPerJob).default(5),
+  min_duration: z.number().min(limits.minClipSeconds).max(limits.maxClipSeconds).default(30),
+  max_duration: z.number().min(limits.minClipSeconds).max(limits.maxClipSeconds).default(60),
+  aspect_ratio: z.enum(["9:16", "1:1", "16:9"]).default("9:16"),
+  captions: z.boolean().default(true),
+  caption_style: z.enum(["clean", "bold_keyword", "minimal", "large_social"]).default("bold_keyword"),
+  language: z.string().min(1).default("auto"),
+  content_type: z
+    .enum(["podcast", "interview", "tutorial", "education", "commentary"])
+    .default("podcast"),
+  keywords: z.array(z.string().min(1).max(60)).max(20).default([]),
+});
+
+export const settingsSchema = settingsObject.refine((s) => s.max_duration > s.min_duration, {
+  message: "max_duration must be greater than min_duration",
+  path: ["max_duration"],
+});
+
+/** Partial settings for PATCH-style updates. */
+export const settingsPatchSchema = settingsObject.partial();
+
+export const createProjectSchema = z.object({
+  name: z.string().min(1).max(120),
+  youtube_url: z.string().url().optional().nullable(),
+  settings: settingsPatchSchema.optional(),
+});
+
+export const validateYoutubeSchema = z.object({ url: z.string().min(5).max(2048) });
+
+export const uploadUrlSchema = z.object({
+  project_id: z.string().uuid(),
+  filename: z.string().min(1).max(255),
+  content_type: z.string().min(3).max(100),
+  size_bytes: z.number().int().positive(),
+});
+
+export const completeUploadSchema = z.object({
+  project_id: z.string().uuid(),
+  source_id: z.string().uuid(),
+});
+
+export const youtubeSourceSchema = z.object({
+  project_id: z.string().uuid(),
+  url: z.string().min(5).max(2048),
+});
+
+export const processSchema = z.object({
+  source_id: z.string().uuid(),
+  settings: settingsPatchSchema.optional(),
+  idempotency_key: z.string().min(1).max(120).optional(),
+});
+
+export const clipPatchSchema = z.object({
+  title: z.string().min(1).max(200).optional(),
+  caption_text: z.string().max(5000).optional(),
+  start_seconds: z.number().min(0).optional(),
+  end_seconds: z.number().min(0).optional(),
+  aspect_ratio: z.enum(["9:16", "1:1", "16:9"]).optional(),
+  caption_style: z.enum(["clean", "bold_keyword", "minimal", "large_social"]).optional(),
+});
+
+export const renderSchema = z.object({
+  start_seconds: z.number().min(0).optional(),
+  end_seconds: z.number().min(0).optional(),
+  aspect_ratio: z.enum(["9:16", "1:1", "16:9"]).optional(),
+  caption_style: z.enum(["clean", "bold_keyword", "minimal", "large_social"]).optional(),
+  caption_text: z.string().max(5000).optional(),
+});

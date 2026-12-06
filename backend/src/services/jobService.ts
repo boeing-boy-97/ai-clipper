@@ -1,0 +1,147 @@
+import { supabaseAdmin } from "../config/supabase.js";
+import { getRedis, QUEUE_CHANNEL } from "../config/redis.js";
+import { logger } from "../utils/logger.js";
+import { conflict, notFound, forbidden, serverError } from "../utils/errors.js";
+import type { ClipSettings } from "../types/index.js";
+
+export const STAGES = [
+  "queued", "validating", "importing", "probing", "extracting_audio",
+  "transcribing", "analyzing", "scoring", "rendering", "uploading", "completed",
+] as const;
+
+async function enqueueSignal(jobId: string) {
+  const redis = await getRedis();
+  if (!redis) return; // DB polling covers this case
+  try {
+    await redis.publish(QUEUE_CHANNEL, JSON.stringify({ job_id: jobId }));
+  } catch (e) {
+    logger.warn({ err: String(e) }, "queue publish failed, worker will poll");
+  }
+}
+
+/**
+ * Creates a process job. Idempotent per (user, idempotency_key) so a double
+ * click cannot enqueue — or pay for — the same video twice.
+ */
+export async function createProcessJob(params: {
+  userId: string;
+  projectId: string;
+  sourceId: string;
+  settings: Partial<ClipSettings>;
+  idempotencyKey?: string;
+}) {
+  const { data: source, error: sErr } = await supabaseAdmin
+    .from("ac_media_sources")
+    .select("*")
+    .eq("id", params.sourceId)
+    .maybeSingle();
+  if (sErr) throw serverError(sErr.message);
+  if (!source) throw notFound("Media source not found");
+  if (source.user_id !== params.userId) throw forbidden();
+  if (source.project_id !== params.projectId) throw conflict("Source does not belong to this project");
+
+  // Idempotency first: a double click (or a retried request) must return the job that is
+  // already running instead of a conflict — and must never queue (or bill) a second run.
+  const { data: active } = await supabaseAdmin
+    .from("ac_jobs")
+    .select("id, status")
+    .eq("project_id", params.projectId)
+    .in("status", ["queued", "processing", "retrying"])
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (active) return { job: active, deduplicated: true };
+
+  // A source still importing is only acceptable while that job owns the import.
+  if (!["ready", "importing"].includes(source.import_status)) {
+    throw conflict(`Source is not ready (status: ${source.import_status})`);
+  }
+
+  const { data: job, error } = await supabaseAdmin
+    .from("ac_jobs")
+    .insert({
+      project_id: params.projectId,
+      user_id: params.userId,
+      source_id: params.sourceId,
+      kind: "process",
+      status: "queued",
+      stage: "queued",
+      progress: 0,
+      message: "Waiting for a worker",
+      idempotency_key: params.idempotencyKey ?? null,
+      payload: { settings: params.settings },
+    })
+    .select("*")
+    .single();
+
+  if (error) {
+    if (error.code === "23505") {
+      const { data: existing } = await supabaseAdmin
+        .from("ac_jobs").select("*").eq("idempotency_key", params.idempotencyKey!).eq("user_id", params.userId).single();
+      return { job: existing, deduplicated: true };
+    }
+    throw serverError(error.message);
+  }
+
+  await supabaseAdmin.from("ac_projects").update({ status: "processing" }).eq("id", params.projectId);
+  await enqueueSignal(job.id);
+  return { job, deduplicated: false };
+}
+
+export async function createRenderJob(params: {
+  userId: string;
+  clipId: string;
+  overrides: Record<string, unknown>;
+}) {
+  const { data: clip, error } = await supabaseAdmin.from("ac_clips").select("*").eq("id", params.clipId).maybeSingle();
+  if (error) throw serverError(error.message);
+  if (!clip) throw notFound("Clip not found");
+  if (clip.user_id !== params.userId) throw forbidden();
+
+  const { data: job, error: jErr } = await supabaseAdmin
+    .from("ac_jobs")
+    .insert({
+      project_id: clip.project_id,
+      user_id: params.userId,
+      source_id: null,
+      kind: "render",
+      status: "queued",
+      stage: "queued",
+      progress: 0,
+      message: "Waiting for a worker to re-render",
+      payload: { clip_id: clip.id, overrides: params.overrides },
+    })
+    .select("*")
+    .single();
+  if (jErr) throw serverError(jErr.message);
+
+  await supabaseAdmin.from("ac_render_jobs").insert({
+    clip_id: clip.id, job_id: job.id, user_id: params.userId, overrides: params.overrides,
+  });
+  await supabaseAdmin.from("ac_clips").update({ status: "queued" }).eq("id", clip.id);
+  await enqueueSignal(job.id);
+  return job;
+}
+
+export async function getJob(jobId: string, userId: string) {
+  const { data: job, error } = await supabaseAdmin.from("ac_jobs").select("*").eq("id", jobId).maybeSingle();
+  if (error) throw serverError(error.message);
+  if (!job) throw notFound("Job not found");
+  if (job.user_id !== userId) throw forbidden();
+
+  const [{ count: clipCount }, { data: clips }] = await Promise.all([
+    supabaseAdmin.from("ac_clips").select("id", { count: "exact", head: true }).eq("job_id", jobId),
+    supabaseAdmin.from("ac_clips").select("id, title, status, object_key, duration_seconds").eq("job_id", jobId),
+  ]);
+  return { ...job, completed_clips: clipCount ?? 0, clips: clips ?? [] };
+}
+
+export async function cancelJob(jobId: string, userId: string) {
+  const { data: job, error } = await supabaseAdmin.from("ac_jobs").select("*").eq("id", jobId).maybeSingle();
+  if (error) throw serverError(error.message);
+  if (!job) throw notFound("Job not found");
+  if (job.user_id !== userId) throw forbidden();
+  if (!["queued", "processing", "retrying"].includes(job.status)) throw conflict("Job already finished");
+  await supabaseAdmin.from("ac_jobs").update({ status: "cancelled", message: "Cancelled by user", finished_at: new Date().toISOString() }).eq("id", jobId);
+  return { id: jobId, status: "cancelled" };
+}

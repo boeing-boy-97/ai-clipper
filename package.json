@@ -1,0 +1,16 @@
+{
+  "name": "ai-clipper",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Cloud AI video clipper SaaS — monorepo",
+  "workspaces": ["frontend", "backend"],
+  "scripts": {
+    "dev": "concurrently -n api,web -c cyan,magenta \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "npm --prefix backend run dev",
+    "dev:web": "npm --prefix frontend run dev",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "db:migrate": "psql \"$DATABASE_URL\" -f database/migrations/001_init.sql -f database/policies/001_rls.sql",
+    "worker": "cd worker && python -m app.main"
+  },
+  "devDependencies": { "concurrently": "^9.1.0" }
+}

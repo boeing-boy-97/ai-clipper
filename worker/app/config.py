@@ -1,0 +1,77 @@
+"""Typed environment configuration for the processing worker."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+def _bool(name: str, default: bool = False) -> bool:
+    return os.getenv(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass(frozen=True)
+class Config:
+    environment: str = os.getenv("ENVIRONMENT", "development")
+
+    supabase_url: str = os.getenv("SUPABASE_URL", "")
+    supabase_service_role_key: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+    supabase_bucket: str = os.getenv("SUPABASE_STORAGE_BUCKET", "ac-media")
+
+    storage_driver: str = os.getenv("STORAGE_DRIVER", "supabase")
+    r2_account_id: str = os.getenv("R2_ACCOUNT_ID", "")
+    r2_access_key_id: str = os.getenv("R2_ACCESS_KEY_ID", "")
+    r2_secret_access_key: str = os.getenv("R2_SECRET_ACCESS_KEY", "")
+    r2_bucket: str = os.getenv("R2_BUCKET_NAME", "ai-clipper-media")
+    r2_endpoint: str = os.getenv(
+        "R2_ENDPOINT",
+        f"https://{os.getenv('R2_ACCOUNT_ID', '')}.r2.cloudflarestorage.com" if os.getenv("R2_ACCOUNT_ID") else "",
+    )
+
+    redis_url: str = os.getenv("REDIS_URL", "")
+    worker_poll_seconds: float = float(os.getenv("WORKER_POLL_SECONDS", "5"))
+    worker_id: str = os.getenv("WORKER_ID", f"worker-{os.getpid()}")
+
+    # AI providers
+    transcriber: str = os.getenv("TRANSCRIBE_PROVIDER", "groq")
+    groq_api_key: str = os.getenv("GROQ_API_KEY", "")
+    openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
+    analyze_provider: str = os.getenv("ANALYZE_PROVIDER", "gemini")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+
+    # Media
+    ffmpeg: str = os.getenv("FFMPEG_BIN", "ffmpeg")
+    ffprobe: str = os.getenv("FFPROBE_BIN", "ffprobe")
+    max_video_size_mb: int = int(os.getenv("MAX_VIDEO_SIZE_MB", "2048"))
+    max_video_duration: int = int(os.getenv("MAX_VIDEO_DURATION_SECONDS", "7200"))
+    max_concurrent_jobs: int = int(os.getenv("MAX_CONCURRENT_JOBS", "1"))
+
+    youtube_download_enabled: bool = _bool("YOUTUBE_DOWNLOAD_ENABLED", True)
+    youtube_max_height: int = int(os.getenv("YOUTUBE_MAX_HEIGHT", "1080"))
+    temp_root: Path = field(default_factory=lambda: Path(os.getenv("TEMP_STORAGE_PATH", "/tmp/ai-clipper")))
+
+    transcription_chunk_seconds: int = int(os.getenv("TRANSCRIPTION_CHUNK_SECONDS", "600"))
+    ai_section_seconds: int = int(os.getenv("AI_SECTION_SECONDS", "420"))
+
+
+CONFIG = Config()
+CONFIG.temp_root.mkdir(parents=True, exist_ok=True)
+
+
+def validate() -> list[str]:
+    """Returns fatal configuration problems (empty list = good to go)."""
+    problems: list[str] = []
+    if not CONFIG.supabase_url or not CONFIG.supabase_service_role_key:
+        problems.append("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are required")
+    if CONFIG.storage_driver == "r2" and not (CONFIG.r2_endpoint and CONFIG.r2_access_key_id):
+        problems.append("STORAGE_DRIVER=r2 requires R2_ENDPOINT + R2_ACCESS_KEY_ID + R2_SECRET_ACCESS_KEY")
+    if CONFIG.transcriber == "groq" and not CONFIG.groq_api_key and not CONFIG.openai_api_key:
+        problems.append("No transcription key: set GROQ_API_KEY (cheap/fast) or OPENAI_API_KEY")
+    if CONFIG.transcriber == "openai" and not CONFIG.openai_api_key:
+        problems.append("TRANSCRIBE_PROVIDER=openai requires OPENAI_API_KEY")
+    return problems

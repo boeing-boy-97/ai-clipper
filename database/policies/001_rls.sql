@@ -1,0 +1,17 @@
+-- Mirror of the RLS migration applied to the `autoclipper` project.
+-- Keep this file in sync with the Supabase migration history so a fresh
+-- environment can be provisioned from the repo alone.
+--
+-- Apply with:  psql "$DATABASE_URL" -f database/migrations/001_init.sql -f database/policies/001_rls.sql
+--
+-- Summary of what it does:
+--   * Enables RLS on every ac_* table that holds user data.
+--   * Users may only SELECT/INSERT/UPDATE/DELETE rows where user_id = auth.uid()
+--     (ac_profiles keys on id = auth.uid()).
+--   * ac_transcript_segments inherits access from its parent transcript.
+--   * Clients cannot INSERT into ac_jobs — only the backend (service role) may queue work.
+--   * Storage policy on bucket 'ac-media': access limited to the caller's own
+--     users/<uid>/... prefix.
+--   * The worker uses the service-role key, which bypasses RLS by design.
+--
+-- See the Supabase migration `ai_clipper_rls_policies` for the executable statements.

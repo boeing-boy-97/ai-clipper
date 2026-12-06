@@ -1,0 +1,12 @@
+# Core
+python-dotenv==1.0.1
+httpx==0.27.2
+tenacity==9.0.0
+# YouTube ingestion
+yt-dlp==2025.1.15
+# Storage (R2 / S3-compatible drive the same SDK)
+boto3==1.35.60
+# Queue (optional; DB polling works without it)
+redis==5.2.0
+# Tests
+pytest==8.3.3

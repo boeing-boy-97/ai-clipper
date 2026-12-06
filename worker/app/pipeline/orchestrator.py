@@ -1,0 +1,363 @@
+"""End-to-end processing. One entry point per job kind; every stage idempotent."""
+from __future__ import annotations
+
+import json
+import logging
+import time
+from pathlib import Path
+
+from app.ai.moment_detector import detect_moments
+from app.config import CONFIG
+from app.database.repository import repository
+from app.ingestion.media_validator import validate_landed_file
+from app.ingestion.r2_downloader import download_source
+from app.ingestion.youtube_importer import ImportError_, download_youtube
+from app.media.audio_extractor import extract_audio
+from app.media.probe import MediaError, probe
+from app.media.thumbnail import make_thumbnail
+from app.pipeline.state_manager import StageCancelled, StateManager
+from app.rendering.output_validator import validate_output
+from app.rendering.renderer import render_clip
+from app.scoring.candidate_validator import validate as validate_candidates
+from app.scoring.clip_scorer import heuristic_candidates, select_best
+from app.storage.cleanup import Workspace
+from app.storage.r2_client import StorageError, storage
+from app.transcription.client import TranscriptionError
+from app.transcription.transcriber import transcribe_audio
+
+log = logging.getLogger(__name__)
+
+DEFAULT_SETTINGS = {
+    "clip_count": 5, "min_duration": 30, "max_duration": 60, "aspect_ratio": "9:16",
+    "captions": True, "caption_style": "bold_keyword", "language": "auto",
+    "content_type": "podcast", "keywords": [],
+}
+
+
+def settings_for(job: dict, project: dict) -> dict:
+    merged = {**DEFAULT_SETTINGS, **(project.get("settings") or {}), **((job.get("payload") or {}).get("settings") or {})}
+    merged["clip_count"] = max(1, min(10, int(merged["clip_count"])))
+    merged["min_duration"] = max(10, float(merged["min_duration"]))
+    merged["max_duration"] = min(180, float(merged["max_duration"]))
+    if merged["aspect_ratio"] not in {"9:16", "1:1", "16:9"}:
+        merged["aspect_ratio"] = "9:16"
+    return merged
+
+
+# ─────────────────────────────────────────────────────────────────
+# PROCESS (full pipeline)
+# ─────────────────────────────────────────────────────────────────
+def run_process_job(job: dict) -> dict:
+    job_id = job["id"]
+    project = repository.get_project(job["project_id"])
+    settings = settings_for(job, project)
+    state = StateManager(job)
+    started = time.time()
+    counters = {"ai_in": 0, "ai_out": 0, "render_seconds": 0.0, "clips": 0}
+
+    with Workspace(CONFIG.temp_root, job_id) as ws:
+        # 1 ── validate + import
+        state.stage("validating", "Checking source and permissions")
+        source = repository.get_source(job["source_id"])
+        if not source:
+            raise MediaError("Media source not found")
+
+        state.stage("importing", "Importing original media")
+        if source["provider"] == "youtube":
+            if not source.get("object_key"):
+                local = download_youtube(
+                    source["external_file_id"], ws.path("input"),
+                    on_progress=lambda f: state.intra("importing", f, f"Downloading from YouTube {int(f * 100)}%"),
+                )
+            else:
+                local = download_source(source["object_key"], ws.path("input", "source.mp4"))
+        else:
+            local = download_source(source["object_key"], ws.path("input", "source.mp4"))
+
+        info = validate_landed_file(local)
+        repository.update_source(job["source_id"], {
+            "duration_seconds": info["duration_seconds"], "width": info["width"],
+            "height": info["height"], "frame_rate": info["frame_rate"],
+            "video_codec": info["video_codec"], "audio_codec": info["audio_codec"],
+            "has_audio": info["has_audio"], "size_bytes": info["size_bytes"],
+            "import_status": "ready", "authorization_status": "verified", "error_message": None,
+        })
+        state.stage("probing", f"Video OK — {info['duration_seconds'] / 60:.1f} min, {info['width']}x{info['height']}")
+
+        # 2 ── audio
+        state.stage("extracting_audio", "Extracting audio track")
+        audio = extract_audio(local, ws.path("audio", "audio.mp3"))
+
+        # 3 ── transcribe
+        state.stage("transcribing", "Transcribing speech")
+        transcript = transcribe_audio(
+            audio, ws.root, language=settings["language"],
+            on_chunk=lambda done, total: state.intra("transcribing", done / total, f"Transcribed chunk {done}/{total}"),
+        )
+        if not transcript["segments"]:
+            raise MediaError("No speech detected in this video")
+
+        transcript_id = repository.save_transcript(
+            {
+                "project_id": job["project_id"], "source_id": job["source_id"], "user_id": job["user_id"],
+                "job_id": job_id, "language": transcript["language"],
+                "model": transcript.get("model"), "full_text": transcript["full_text"][:60000],
+                "word_count": transcript["word_count"], "status": "ready",
+            },
+            [
+                {"idx": s["idx"], "start_seconds": s["start"], "end_seconds": s["end"], "text": s["text"][:2000]}
+                for s in transcript["segments"]
+            ],
+        )
+        (ws.path("transcript", "transcript.json")).write_text(
+            json.dumps(transcript, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        state.stage("transcribing", f"Transcript ready ({transcript['word_count']} words)")
+
+        # 4 ── AI moment detection (with graceful heuristic fallback)
+        state.stage("analyzing", "AI is finding the best moments")
+        duration = info["duration_seconds"]
+        raw: list[dict] = []
+        try:
+            raw = detect_moments(
+                segments=transcript["segments"], duration=duration, settings=settings,
+                on_progress=lambda d, t: state.intra("analyzing", d / t, f"Analysing section {d}/{t}"),
+            )
+        except Exception as exc:  # noqa: BLE001 - fall back rather than fail the whole job
+            log.warning("AI analysis unavailable (%s); using heuristic scorer", exc)
+        if not raw:
+            state.intra("analyzing", 0.9, "AI unavailable — using built-in moment scorer")
+            raw = heuristic_candidates(
+                transcript["segments"], min_d=settings["min_duration"],
+                max_d=settings["max_duration"], wanted=settings["clip_count"] * 3,
+            )
+
+        # 5 ── validate + score + select
+        state.stage("scoring", "Scoring and ranking candidate clips")
+        valid, rejected = validate_candidates(
+            raw, segments=transcript["segments"], duration=duration,
+            min_duration=settings["min_duration"], max_duration=settings["max_duration"],
+        )
+        chosen = select_best(valid, wanted=settings["clip_count"])
+        if not chosen:
+            raise MediaError("No clip-worthy moments were found. Try a longer video or different settings.")
+
+        candidate_rows = repository.replace_candidates(job["project_id"], [
+            {
+                "project_id": job["project_id"], "job_id": job_id, "user_id": job["user_id"],
+                "start_seconds": c["start"], "end_seconds": c["end"],
+                "hook": (c.get("hook") or "")[:200], "title": (c.get("title") or c.get("hook") or "Clip")[:160],
+                "reason": (c.get("reason") or "")[:1000], "category": c.get("category"),
+                "transcript_excerpt": (c.get("transcript_excerpt") or "")[:1200],
+                "scores": c.get("scores") or {}, "score": c.get("score", 0), "selected": True,
+            }
+            for c in chosen
+        ])
+        log.info("selected %d of %d valid candidates", len(chosen), len(valid))
+
+        # 6 ── render each clip
+        state.stage("rendering", "Rendering vertical clips")
+        rendered: list[dict] = []
+        for i, (cand, row) in enumerate(zip(chosen, candidate_rows)):
+            state.clips(i, len(chosen), f"Rendering clip {i + 1} of {len(chosen)}")
+            t0 = time.time()
+            out_video = ws.path("clips", f"clip-{i + 1:03d}.mp4")
+            clip_row = {
+                "project_id": job["project_id"], "candidate_id": row["id"], "job_id": job_id,
+                "user_id": job["user_id"], "title": (cand.get("title") or cand.get("hook") or f"Clip {i + 1}")[:160],
+                "caption_text": (cand.get("transcript_excerpt") or "")[:5000],
+                "start_seconds": cand["start"], "end_seconds": cand["end"],
+                "duration_seconds": round(cand["end"] - cand["start"], 2),
+                "aspect_ratio": settings["aspect_ratio"], "caption_style": settings["caption_style"],
+                "score": cand.get("score", 0), "status": "rendering",
+            }
+            stored = repository.upsert_clip(clip_row)
+            try:
+                result = render_clip(
+                    source=local, dest=out_video, start=cand["start"], end=cand["end"],
+                    aspect_ratio=settings["aspect_ratio"], caption_style=settings["caption_style"],
+                    segments=transcript["segments"], captions=bool(settings["captions"]),
+                )
+                from app.rendering.cropper import output_size
+                w, h = output_size(settings["aspect_ratio"])
+                meta = validate_output(
+                    result.video, expected_width=w, expected_height=h,
+                    expected_duration=cand["end"] - cand["start"],
+                )
+                thumb = make_thumbnail(result.video, ws.path("thumbnails", f"clip-{i + 1:03d}.jpg"),
+                                       at_seconds=result.thumbnail_from)
+                rendered.append({
+                    "clip_id": stored["id"], "video": result.video, "srt": result.srt,
+                    "thumb": thumb, "meta": meta, "candidate": cand,
+                })
+                counters["render_seconds"] += time.time() - t0
+            except (MediaError, StorageError) as exc:
+                log.exception("clip %d failed", i + 1)
+                repository.update("ac_clips", {"id": f"eq.{stored['id']}"},
+                                  {"status": "failed", "error_message": str(exc)[:500]})
+
+        if not rendered:
+            raise MediaError("Every clip failed to render")
+
+        # 7 ── upload
+        state.stage("uploading", f"Uploading {len(rendered)} clip(s)")
+        base = f"users/{job['user_id']}/projects/{job['project_id']}"
+        for i, item in enumerate(rendered):
+            state.intra("uploading", (i + 0.5) / len(rendered), f"Uploading clip {i + 1} of {len(rendered)}")
+            name = f"clip-{i + 1:03d}"
+            video_key = storage.upload(item["video"], f"{base}/clips/{name}.mp4", "video/mp4")
+            thumb_key = storage.upload(item["thumb"], f"{base}/thumbnails/{name}.jpg", "image/jpeg")
+            srt_key = None
+            if item["srt"].exists() and item["srt"].stat().st_size > 0:
+                srt_key = storage.upload(item["srt"], f"{base}/captions/{name}.srt", "application/x-subrip")
+            repository.update("ac_clips", {"id": f"eq.{item['clip_id']}"}, {
+                "object_key": video_key, "thumbnail_key": thumb_key, "srt_key": srt_key,
+                "size_bytes": item["meta"]["size_bytes"], "status": "completed",
+                "width": item["meta"]["width"], "height": item["meta"]["height"],
+                "duration_seconds": item["meta"]["duration_seconds"], "error_message": None,
+            })
+            counters["clips"] += 1
+
+        # 8 ── bookkeeping
+        repository.update_source(job["source_id"], {"object_key": source.get("object_key") or local.name})
+        repository.update_project(job["project_id"], {"status": "completed"})
+        repository.record_usage({
+            "user_id": job["user_id"], "job_id": job_id, "project_id": job["project_id"],
+            "minutes_processed": round(duration / 60, 2), "clips_generated": counters["clips"],
+            "transcription_seconds": round(duration, 1), "render_seconds": round(counters["render_seconds"], 1),
+            "estimated_cost_usd": round(duration / 60 * 0.0006 + counters["clips"] * 0.004, 4),
+        })
+
+        total = time.time() - started
+        log.info("job %s done in %.1fs (%d clips)", job_id, total, counters["clips"])
+        return {
+            "clips": counters["clips"], "transcript_id": transcript_id,
+            "duration_seconds": duration, "elapsed_seconds": round(total, 1),
+            "language": transcript["language"],
+        }
+
+
+# ─────────────────────────────────────────────────────────────────
+# RENDER (single clip re-render after an edit)
+# ─────────────────────────────────────────────────────────────────
+def run_render_job(job: dict) -> dict:
+    payload = job.get("payload") or {}
+    clip_id = payload.get("clip_id")
+    overrides = payload.get("overrides") or {}
+    state = StateManager(job)
+
+    clip_rows = repository.select("ac_clips", {"id": f"eq.{clip_id}"})
+    if not clip_rows:
+        raise MediaError("Clip to re-render no longer exists")
+    clip = clip_rows[0]
+    project = repository.get_project(clip["project_id"])
+    settings = {**settings_for(job, project), **overrides}
+
+    sources = repository.select("ac_media_sources", {
+        "project_id": f"eq.{clip['project_id']}", "order": "created_at.desc", "limit": "1",
+    })
+    if not sources:
+        raise MediaError("Original media is no longer available for this project")
+    source = sources[0]
+
+    transcripts = repository.select("ac_transcripts", {"project_id": f"eq.{clip['project_id']}", "limit": "1"})
+    segments: list[dict] = []
+    if transcripts:
+        rows = repository.select("ac_transcript_segments", {
+            "transcript_id": f"eq.{transcripts[0]['id']}", "order": "idx.asc", "limit": "5000",
+        })
+        segments = [{"start": float(r["start_seconds"]), "end": float(r["end_seconds"]), "text": r["text"]} for r in rows]
+
+    with Workspace(CONFIG.temp_root, job["id"]) as ws:
+        state.stage("importing", "Fetching original media")
+        if source["provider"] == "youtube" and not source.get("object_key"):
+            local = download_youtube(source["external_file_id"], ws.path("input"))
+        else:
+            local = download_source(source["object_key"], ws.path("input", "source.mp4"))
+
+        state.stage("probing", "Inspecting media")
+        info = probe(local)
+
+        start = float(overrides.get("start_seconds", clip["start_seconds"]))
+        end = float(overrides.get("end_seconds", clip["end_seconds"]))
+        start = max(0.0, min(start, info.duration_seconds - 2))
+        end = max(start + 2, min(end, info.duration_seconds))
+        if end - start > 195:
+            raise MediaError("Clips cannot be longer than 195 seconds")
+
+        state.stage("rendering", "Re-rendering clip")
+        result = render_clip(
+            source=local, dest=ws.path("clips", "clip.mp4"), start=start, end=end,
+            aspect_ratio=overrides.get("aspect_ratio", clip.get("aspect_ratio") or "9:16"),
+            caption_style=overrides.get("caption_style", clip.get("caption_style") or "bold_keyword"),
+            segments=segments, captions=bool(settings.get("captions", True)),
+        )
+        from app.rendering.cropper import output_size
+        w, h = output_size(overrides.get("aspect_ratio", clip.get("aspect_ratio") or "9:16"))
+        meta = validate_output(result.video, expected_width=w, expected_height=h,
+                               expected_duration=end - start)
+        thumb = make_thumbnail(result.video, ws.path("thumbnails", "clip.jpg"), at_seconds=1.0)
+
+        state.stage("uploading", "Uploading new version")
+        base = f"users/{clip['user_id']}/projects/{clip['project_id']}"
+        version = int(clip.get("version") or 1) + 1
+        name = f"clip-{clip_id[:8]}-v{version}"
+        video_key = storage.upload(result.video, f"{base}/clips/{name}.mp4", "video/mp4")
+        thumb_key = storage.upload(thumb, f"{base}/thumbnails/{name}.jpg", "image/jpeg")
+        srt_key = None
+        if result.srt.exists() and result.srt.stat().st_size > 0:
+            srt_key = storage.upload(result.srt, f"{base}/captions/{name}.srt", "application/x-subrip")
+
+        repository.update("ac_clips", {"id": f"eq.{clip_id}"}, {
+            "object_key": video_key, "thumbnail_key": thumb_key, "srt_key": srt_key,
+            "start_seconds": start, "end_seconds": end, "duration_seconds": meta["duration_seconds"],
+            "width": meta["width"], "height": meta["height"], "size_bytes": meta["size_bytes"],
+            "aspect_ratio": overrides.get("aspect_ratio", clip.get("aspect_ratio")),
+            "caption_style": overrides.get("caption_style", clip.get("caption_style")),
+            "caption_text": overrides.get("caption_text", clip.get("caption_text")),
+            "status": "completed", "version": version, "error_message": None,
+        })
+        repository.update("ac_render_jobs", {"job_id": f"eq.{job['id']}"}, {"status": "completed"})
+        return {"clip_id": clip_id, "version": version, "duration_seconds": meta["duration_seconds"]}
+
+
+# ─────────────────────────────────────────────────────────────────
+def run_job(job: dict) -> dict:
+    kind = job.get("kind", "process")
+    try:
+        if kind == "render":
+            result = run_render_job(job)
+        else:
+            result = run_process_job(job)
+        repository.complete_job(job["id"], result)
+        return result
+    except StageCancelled:
+        log.warning("job %s cancelled", job["id"])
+        return {"cancelled": True}
+    except (MediaError, ImportError_) as exc:
+        code = "media_error" if isinstance(exc, MediaError) else "import_error"
+        _fail(job, code, str(exc))
+        return {"error": str(exc)}
+    except (TranscriptionError, AIErrorAlias) as exc:  # type: ignore[misc]
+        _fail(job, "provider_timeout" if getattr(exc, "retryable", True) else "provider_error", str(exc))
+        return {"error": str(exc)}
+    except StorageError as exc:
+        _fail(job, "storage_error", str(exc))
+        return {"error": str(exc)}
+    except Exception as exc:  # noqa: BLE001
+        log.exception("unhandled failure in job %s", job.get("id"))
+        _fail(job, "internal_error", f"{type(exc).__name__}: {exc}")
+        return {"error": str(exc)}
+
+
+def _fail(job: dict, code: str, message: str) -> None:
+    status = repository.fail_job(job, code, message)
+    log.error("job %s -> %s (%s): %s", job["id"], status, code, message[:200])
+    if status == "failed":
+        repository.update_project(job["project_id"], {"status": "failed"})
+        if job.get("kind") == "render":
+            repository.update("ac_render_jobs", {"job_id": f"eq.{job['id']}"},
+                              {"status": "failed", "overrides": {"error": message[:500]}})
+
+
+from app.ai.gemini_client import AIError as AIErrorAlias  # noqa: E402  (import at end to avoid cycles)
