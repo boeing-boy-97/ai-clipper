@@ -124,9 +124,22 @@ Notes specific to Render:
 1. Add a second service from the **same repo** → **Root Directory: `worker`**.
 2. The Dockerfile installs `ffmpeg`, `ffprobe` and DejaVu fonts (needed for burned-in captions).
 3. Variables: `SUPABASE_*`, `STORAGE_DRIVER` (+`R2_*`), `REDIS_URL`, `GROQ_API_KEY`,
-   `GEMINI_API_KEY`, `YOUTUBE_DOWNLOAD_ENABLED`, `TEMP_STORAGE_PATH=/tmp/ai-clipper`.
-4. Deploy and confirm the log line `worker worker-... online`.
-5. It is a **long-running service**, not a cron job.
+   `GEMINI_API_KEY`, `TEMP_STORAGE_PATH=/tmp/ai-clipper`.
+4. **YouTube import is opt-in.** `YOUTUBE_DOWNLOAD_ENABLED` defaults to `false` on both the
+   worker and the API: an unconfigured deployment never downloads YouTube media, and the API
+   reports `"youtube_download": false` in `/health` — the flag always reflects reality. Set
+   `YOUTUBE_DOWNLOAD_ENABLED=true` on **both** the worker and the API only when the worker is
+   fully configured (yt-dlp + ffmpeg are in the image). Downloading is only appropriate for
+   content you own or are licensed to process; the API requires a `rights_confirmed` attestation
+   before a YouTube source row can be created.
+5. Deploy and confirm the log line `worker worker-... online` and the
+   `youtube_import=...` value in the startup log.
+6. It is a **long-running service**, not a cron job.
+
+**Optional — richer YouTube metadata:** the API's `/api/v1/youtube/*` endpoints work without a
+key (title/thumbnail via oEmbed fallback). Set `YOUTUBE_API_KEY` on the API for real
+title/channel/duration via the YouTube Data API. Metadata lookup never grants download rights;
+downloads are controlled solely by `YOUTUBE_DOWNLOAD_ENABLED` on the worker.
 
 ## 6. Frontend on Vercel
 1. Import the repo, **Root Directory: `frontend`**, framework auto-detects Vite.

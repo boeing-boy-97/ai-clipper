@@ -65,7 +65,11 @@ class Config:
     max_video_duration: int = int(os.getenv("MAX_VIDEO_DURATION_SECONDS", "7200"))
     max_concurrent_jobs: int = int(os.getenv("MAX_CONCURRENT_JOBS", "1"))
 
-    youtube_download_enabled: bool = _bool("YOUTUBE_DOWNLOAD_ENABLED", True)
+    # YouTube ingestion. Opt-in on BOTH sides: the backend refuses to advertise
+    # download support unless YOUTUBE_DOWNLOAD_ENABLED=true (env.ts defaults to false),
+    # and this worker must use the same default so an unconfigured deployment never
+    # downloads media while the API reports the feature as disabled.
+    youtube_download_enabled: bool = _bool("YOUTUBE_DOWNLOAD_ENABLED", False)
     youtube_max_height: int = int(os.getenv("YOUTUBE_MAX_HEIGHT", "1080"))
     # tempfile.gettempdir() maps to /tmp in Linux containers and a writable
     # Temp directory on Windows.  A hard-coded /tmp becomes an unwritable
