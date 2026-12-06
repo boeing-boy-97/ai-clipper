@@ -52,3 +52,19 @@ test("run hand-off is not reachable without the worker token", async () => {
   );
   assert.equal(res.status, 401, "hand-off must fail closed without the worker token");
 });
+
+test("a wrong worker token is rejected with a bounded 401, never a hang or a 500", async () => {
+  // Regression: an unknown token skips the fast env comparison and queries the database.
+  // With an unreachable or slow Supabase the lookup must be time-boxed and fail closed
+  // as 401 — it must neither hang the request indefinitely nor leak dependency health
+  // back to the unauthenticated caller as a 500.
+  const start = Date.now();
+  const res = await fetch(`${BASE}/api/v1/automation/tick`, {
+    method: "POST",
+    headers: { "x-worker-token": "definitely-not-the-configured-token" },
+    signal: AbortSignal.timeout(20_000),
+  });
+  const elapsed = Date.now() - start;
+  assert.equal(res.status, 401, "an unknown token must be refused as 401, not 500");
+  assert.ok(elapsed < 20_000, `the refusal must be bounded, took ${elapsed}ms`);
+});

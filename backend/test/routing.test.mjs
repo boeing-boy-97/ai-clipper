@@ -39,6 +39,54 @@ test("health endpoint returns ok JSON", async () => {
   });
 });
 
+test("root endpoint returns a service descriptor with no secrets", async () => {
+  await withServer(async (base) => {
+    const res = await fetch(`${base}/`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.success, true);
+    assert.equal(body.name, "AI Clipper API");
+    assert.equal(body.status, "running");
+    assert.ok(["production", "development"].includes(body.environment));
+    assert.ok(typeof body.message === "string" && body.message.length > 0);
+    // No secrets or internal infrastructure details leak through the root endpoint.
+    const raw = JSON.stringify(body);
+    for (const forbidden of ["SUPABASE", "JWT", "TOKEN", "secret", "key"]) {
+      assert.ok(!raw.toLowerCase().includes(forbidden), `root endpoint leaks "${forbidden}"`);
+    }
+  });
+});
+
+test("/api/health reports process liveness", async () => {
+  await withServer(async (base) => {
+    const res = await fetch(`${base}/api/health`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.status, "ok");
+    assert.equal(body.service, "ai-clipper-api");
+  });
+});
+
+test("/api/ready is honest: 200 only when every dependency check passes", async () => {
+  await withServer(async (base) => {
+    const res = await fetch(`${base}/api/ready`, { signal: AbortSignal.timeout(15000) });
+    const body = await res.json();
+    // The readiness contract: 200 iff success true and every check ok;
+    // 503 otherwise (dependencies unreachable). Never report success when a
+    // required dependency is down.
+    if (res.status === 200) {
+      assert.equal(body.success, true);
+      assert.equal(body.status, "ready");
+      assert.ok(body.checks && Object.values(body.checks).every((c) => c.ok));
+    } else {
+      assert.equal(res.status, 503);
+      assert.equal(body.success, false);
+      assert.equal(body.status, "not_ready");
+      assert.ok(body.checks && Object.values(body.checks).some((c) => !c.ok));
+    }
+  });
+});
+
 test("robots.txt disallows crawlers with plain text", async () => {
   await withServer(async (base) => {
     const res = await fetch(`${base}/robots.txt`);
