@@ -41,6 +41,22 @@ export const env = {
   youtubeDownloadEnabled: (process.env.YOUTUBE_DOWNLOAD_ENABLED ?? "true") === "true",
   jwtSecret: process.env.JWT_SECRET ?? crypto.randomBytes(16).toString("hex"),
 
+  // 32-byte base64 master key for credential encryption. Generate:
+  //   openssl rand -base64 32
+  credentialEncryptionKey: process.env.CREDENTIAL_ENCRYPTION_KEY ?? "",
+  publisherLeaseSeconds: num("PUBLISHER_LEASE_SECONDS", 300),
+  youtubeOauth: {
+    clientId: process.env.YOUTUBE_CLIENT_ID ?? "",
+    clientSecret: process.env.YOUTUBE_CLIENT_SECRET ?? "",
+    redirectUri: process.env.YOUTUBE_REDIRECT_URI ?? "",
+  },
+  metaOauth: {
+    appId: process.env.META_APP_ID ?? "",
+    appSecret: process.env.META_APP_SECRET ?? "",
+    redirectUri: process.env.META_REDIRECT_URI ?? "",
+  },
+  apiPublicUrl: process.env.API_PUBLIC_URL ?? "http://localhost:8080",
+
   maxUploadMb: num("MAX_UPLOAD_MB", 2048),
   maxVideoDuration: num("MAX_VIDEO_DURATION_SECONDS", 7200),
 };

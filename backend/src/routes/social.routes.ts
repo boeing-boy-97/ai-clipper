@@ -1,0 +1,206 @@
+import { Router } from "express";
+import { env } from "../config/env.js";
+import {
+  consumeOAuthState, createOAuthState, exchangeGoogleCode, getOauthAppConfig, saveTokens,
+} from "../services/oauthService.js";
+import { disconnectAccount, listSocialAccounts, upsertAccount, verifyAccount } from "../services/socialAccountService.js";
+import { getAccessToken } from "../services/oauthService.js";
+import { audit } from "../utils/audit.js";
+import { badRequest, serverError } from "../utils/errors.js";
+import { supabaseAdmin } from "../config/supabase.js";
+
+/** Authenticated routes (bearer token required). */
+export const socialRoutes = Router();
+
+/** OAuth callbacks — identity is proven by the one-time `state` row, not a bearer token. */
+export const socialCallbackRoutes = Router();
+
+/** Public-ish callback: identity comes from the OAuth state row, not the URL. */
+const callbackBase = () => env.apiPublicUrl;
+
+socialRoutes.get("/accounts", async (req, res, next) => {
+  try { res.json({ success: true, data: await listSocialAccounts(req.user!.id) }); } catch (e) { next(e); }
+});
+
+socialRoutes.get("/youtube/connect", async (req, res, next) => {
+  try {
+    const cfg = await getOauthAppConfig("youtube");
+    if (!cfg) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: "oauth_not_configured",
+          message: "YouTube OAuth is not configured. An owner must add Google OAuth credentials in API Integrations.",
+        },
+      });
+    }
+    const state = await createOAuthState(req.user!.id, "youtube");
+    const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+    url.searchParams.set("client_id", cfg.clientId);
+    url.searchParams.set("redirect_uri", cfg.redirectUri);
+    url.searchParams.set("response_type", "code");
+    url.searchParams.set("access_type", "offline");      // needed for a refresh token
+    url.searchParams.set("prompt", "consent");
+    url.searchParams.set("include_granted_scopes", "true");
+    url.searchParams.set("state", state);
+    url.searchParams.set("scope", cfg.scopes.join(" "));
+    await audit(req, "social.connect.started", { type: "social", id: "youtube" });
+    res.json({ success: true, data: { authorize_url: url.toString() } });
+  } catch (e) { next(e); }
+});
+
+socialCallbackRoutes.get("/youtube/callback", async (req, res, next) => {
+  try {
+    const code = String(req.query.code ?? "");
+    const state = String(req.query.state ?? "");
+    if (!code || !state) throw badRequest("Missing OAuth code or state");
+    const userId = await consumeOAuthState(state, "youtube");
+    const cfg = await getOauthAppConfig("youtube");
+    if (!cfg) throw badRequest("YouTube OAuth is not configured");
+
+    const tokens = await exchangeGoogleCode(code, cfg);
+    const chRes = await fetch("https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails&mine=true", {
+      headers: { Authorization: `Bearer ${tokens.access_token}` },
+    });
+    if (!chRes.ok) throw badRequest(`Could not read the YouTube channel (${chRes.status})`);
+    const ch = (await chRes.json()) as { items?: { id: string; snippet?: { title?: string; customUrl?: string } }[] };
+    const channel = ch.items?.[0];
+    if (!channel) throw badRequest("No YouTube channel is attached to this Google account");
+
+    const account = await upsertAccount({
+      userId,
+      platform: "youtube",
+      externalAccountId: channel.id,
+      displayName: channel.snippet?.title ?? null,
+      username: channel.snippet?.customUrl ?? null,
+      accountType: "channel",
+      scopes: (tokens.scope ?? "").split(" ").filter(Boolean),
+    });
+    await saveTokens(account.id, tokens);
+    await audit({ ...req, user: { id: userId } } as typeof req, "social.connected", { type: "social", id: account.id }, { platform: "youtube" });
+
+    // close the popup, or redirect back to the app
+    res.redirect(`${env.frontendUrl}/social-accounts?connected=youtube&account=${account.id}`);
+  } catch (e) { next(e); }
+});
+
+socialRoutes.get("/instagram/connect", async (req, res, next) => {
+  try {
+    const cfg = await getOauthAppConfig("instagram");
+    if (!cfg) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: "oauth_not_configured",
+          message: "Instagram OAuth is not configured. An owner must add Meta app credentials in API Integrations.",
+        },
+      });
+    }
+    const state = await createOAuthState(req.user!.id, "instagram");
+    const url = new URL("https://www.facebook.com/v21.0/dialog/oauth");
+    url.searchParams.set("client_id", cfg.clientId);
+    url.searchParams.set("redirect_uri", cfg.redirectUri);
+    url.searchParams.set("state", state);
+    url.searchParams.set("response_type", "code");
+    url.searchParams.set("scope", cfg.scopes.join(","));
+    await audit(req, "social.connect.started", { type: "social", id: "instagram" });
+    res.json({ success: true, data: { authorize_url: url.toString() } });
+  } catch (e) { next(e); }
+});
+
+socialCallbackRoutes.get("/instagram/callback", async (req, res, next) => {
+  try {
+    const code = String(req.query.code ?? "");
+    const state = String(req.query.state ?? "");
+    if (!code || !state) throw badRequest("Missing OAuth code or state");
+    const userId = await consumeOAuthState(state, "instagram");
+    const cfg = await getOauthAppConfig("instagram");
+    if (!cfg) throw badRequest("Instagram OAuth is not configured");
+
+    // 1. code -> short-lived user token
+    const tokenRes = await fetch(
+      `https://graph.facebook.com/v21.0/oauth/access_token?client_id=${cfg.clientId}&client_secret=${cfg.clientSecret}` +
+      `&redirect_uri=${encodeURIComponent(cfg.redirectUri)}&code=${encodeURIComponent(code)}`,
+    );
+    const tokenJson = (await tokenRes.json()) as { access_token?: string; error?: { message?: string } };
+    if (!tokenRes.ok || !tokenJson.access_token) throw badRequest(tokenJson.error?.message ?? "Meta token exchange failed");
+
+    // 2. exchange for a long-lived token (60 days)
+    const llRes = await fetch(
+      `https://graph.facebook.com/v21.0/oauth/access_token?grant_type=fb_exchange_token&client_id=${cfg.clientId}` +
+      `&client_secret=${cfg.clientSecret}&fb_exchange_token=${encodeURIComponent(tokenJson.access_token)}`,
+    );
+    const ll = (await llRes.json()) as { access_token?: string; expires_in?: number };
+    const longLived = ll.access_token ?? tokenJson.access_token;
+
+    // 3. find the Instagram professional account behind the user's Pages
+    const pagesRes = await fetch(
+      `https://graph.facebook.com/v21.0/me/accounts?fields=id,name,instagram_business_account{id,username,name,profile_picture_url}&access_token=${encodeURIComponent(longLived)}`,
+    );
+    const pages = (await pagesRes.json()) as {
+      data?: { id: string; name: string; instagram_business_account?: { id: string; username?: string; name?: string; profile_picture_url?: string } }[];
+      error?: { message?: string };
+    };
+    if (!pagesRes.ok) throw badRequest(pages.error?.message ?? "Could not read Facebook Pages");
+
+    const ig = (pages.data ?? []).find((p) => p.instagram_business_account)?.instagram_business_account;
+    if (!ig) {
+      throw badRequest(
+        "No Instagram professional account found. Instagram publishing requires a Business or Creator account linked to a Facebook Page.",
+      );
+    }
+
+    const account = await upsertAccount({
+      userId,
+      platform: "instagram",
+      externalAccountId: ig.id,
+      displayName: ig.name ?? ig.username ?? null,
+      username: ig.username ?? null,
+      avatarUrl: ig.profile_picture_url ?? null,
+      accountType: "business",
+      scopes: cfg.scopes,
+    });
+    await saveTokens(account.id, {
+      access_token: longLived,
+      refresh_token: longLived,          // refreshed via fb_exchange_token
+      expires_in: ll.expires_in ?? 60 * 24 * 3600,
+      scope: cfg.scopes.join(" "),
+    });
+    await audit({ ...req, user: { id: userId } } as typeof req, "social.connected", { type: "social", id: account.id }, { platform: "instagram" });
+    res.redirect(`${env.frontendUrl}/social-accounts?connected=instagram&account=${account.id}`);
+  } catch (e) { next(e); }
+});
+
+socialRoutes.post("/accounts/:id/verify", async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await verifyAccount(req.params.id, req.user!.id, getAccessToken) });
+  } catch (e) { next(e); }
+});
+
+socialRoutes.post("/accounts/:id/refresh", async (req, res, next) => {
+  try {
+    const token = await getAccessToken(req.params.id);
+    res.json({ success: true, data: { refreshed: true, token_still_valid: !!token } });
+  } catch (e) { next(e); }
+});
+
+socialRoutes.delete("/accounts/:id", async (req, res, next) => {
+  try {
+    await disconnectAccount(req.params.id, req.user!.id);
+    await audit(req, "social.disconnected", { type: "social", id: req.params.id });
+    res.json({ success: true });
+  } catch (e) { next(e); }
+});
+
+socialRoutes.get("/accounts/:id/token-debug", async (req, res, next) => {
+  // deliberately exposes only metadata, never the token itself
+  try {
+    const { data } = await supabaseAdmin.from("ac_oauth_tokens")
+      .select("access_token_expires_at, scopes, updated_at").eq("social_account_id", req.params.id).maybeSingle();
+    if (!data) { res.status(404).json({ success: false, error: { code: "not_found", message: "No tokens stored" } }); return; }
+    res.json({ success: true, data });
+  } catch (e) { next(e); }
+});
+
+void callbackBase;
+void serverError;

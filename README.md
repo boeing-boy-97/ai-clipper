@@ -23,6 +23,14 @@ and **FFmpeg rendering has been run for 9:16, 1:1 and 16:9 with subtitles**.
 | Transcription | Groq `whisper-large-v3-turbo` **or** OpenAI `gpt-transcribe` | `worker/app/transcription/` |
 | Moment detection | Gemini 2.5 Flash (JSON mode) with heuristic fallback | `worker/app/ai/` |
 | Rendering | FFmpeg + libass subtitles | `worker/app/rendering/` |
+| Publishing worker | Python, YouTube + Instagram adapters | `publisher/` |
+| Credential manager | AES-256-GCM envelope encryption, live verification | `backend/src/security/` |
+
+### Publishing layer (new)
+Owner-configured AI keys (encrypted, live-verified, masked) · per-user BYOK · official
+YouTube + Instagram OAuth with encrypted refresh tokens · approval-gated publishing queue ·
+scheduler in Postgres · per-platform metadata limits · duplicate prevention via idempotency
+keys + lease claims · notifications and analytics.
 
 ### The automated flow (one call from the browser)
 `POST /api/v1/sources/youtube` with `{project_id, url, rights_confirmed:true, auto_start:true}`
@@ -149,10 +157,20 @@ uploads or licensed content. For client work prefer the upload path. To disable 
 
 ---
 
+## Verification (run the suites yourself)
+
+```bash
+bash scripts/smoke-test.sh              # 24 API checks   (pipeline, auth, ownership)
+bash scripts/smoke-test-integrations.sh # 29 API checks   (roles, keys, OAuth, publishing)
+python -m pytest worker/tests -q        # 11 unit tests
+python -m pytest publisher/tests -q     # 11 unit tests (incl. crypto interop)
+```
+
 ## Docs
 
 * `docs/architecture.md` — data flow, stage contracts, failure modes
 * `docs/deployment.md` — Railway + Vercel + R2 + Upstash, step by step
 * `docs/api.md` — request/response examples
 * `docs/security.md` — threat model and checklist
+* `docs/publishing.md` — credential manager, OAuth flows, adapters, duplicate prevention
 * `docs/roadmap.md` — what to build after this milestone

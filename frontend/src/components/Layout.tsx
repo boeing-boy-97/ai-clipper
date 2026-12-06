@@ -2,10 +2,31 @@ import { Link, NavLink, useNavigate } from "react-router-dom";
 import { signOut } from "../services/auth";
 import { DEMO } from "../services/api";
 
-const links = [
-  { to: "/dashboard", label: "Projects" },
-  { to: "/new", label: "New project" },
-  { to: "/settings", label: "Settings" },
+const groups: { title: string; links: { to: string; label: string }[] }[] = [
+  {
+    title: "Create",
+    links: [
+      { to: "/overview", label: "Overview" },
+      { to: "/new", label: "New automation" },
+      { to: "/dashboard", label: "Projects" },
+    ],
+  },
+  {
+    title: "Publish",
+    links: [
+      { to: "/publishing", label: "Publishing queue" },
+      { to: "/calendar", label: "Content calendar" },
+    ],
+  },
+  {
+    title: "Settings",
+    links: [
+      { to: "/social-accounts", label: "Social accounts" },
+      { to: "/integrations", label: "API integrations" },
+      { to: "/owner", label: "Owner control center" },
+      { to: "/settings", label: "Account settings" },
+    ],
+  },
 ];
 
 export function Layout({ children, email }: { children: React.ReactNode; email?: string | null }) {
@@ -13,17 +34,24 @@ export function Layout({ children, email }: { children: React.ReactNode; email?:
   return (
     <div style={shell}>
       <aside style={sidebar}>
-        <Link to="/dashboard" style={brand}>
+        <Link to="/overview" style={brand}>
           <span style={logo}>◆</span> ClipForge<span style={{ color: "var(--accent)" }}>AI</span>
         </Link>
-        <nav style={{ display: "grid", gap: 6, marginTop: 28 }}>
-          {links.map((l) => (
-            <NavLink key={l.to} to={l.to} style={({ isActive }) => ({ ...navItem, ...(isActive ? navItemActive : {}) })}>
-              {l.label}
-            </NavLink>
+        <nav style={{ display: "grid", gap: 16, marginTop: 22, overflowY: "auto" }}>
+          {groups.map((g) => (
+            <div key={g.title} style={{ display: "grid", gap: 3 }}>
+              <div style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: ".09em", textTransform: "uppercase", color: "var(--muted)", padding: "0 12px 4px" }}>
+                {g.title}
+              </div>
+              {g.links.map((l) => (
+                <NavLink key={l.to} to={l.to} style={({ isActive }) => ({ ...navItem, ...(isActive ? navItemActive : {}) })}>
+                  {l.label}
+                </NavLink>
+              ))}
+            </div>
           ))}
         </nav>
-        <div style={{ marginTop: "auto", display: "grid", gap: 10 }}>
+        <div style={{ marginTop: "auto", paddingTop: 14, display: "grid", gap: 10 }}>
           {DEMO && <div style={demoBadge}>Demo mode — connect Supabase to go live</div>}
           <div style={{ fontSize: 12, color: "var(--muted)", wordBreak: "break-all" }}>{email ?? "signed in"}</div>
           <button style={ghostBtn} onClick={async () => { await signOut(); nav("/"); }}>Sign out</button>

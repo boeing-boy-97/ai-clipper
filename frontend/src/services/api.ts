@@ -34,6 +34,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body.data;
 }
 
+/** Generic authenticated call used by the integration/publishing/analytics services. */
+export async function apiCall<T>(path: string, init: RequestInit = {}): Promise<T> {
+  if (DEMO) throw new Error("This feature needs the live backend (Supabase + API keys configured).");
+  return request<T>(path, init);
+}
+
 // ─────────────────────────── demo store ───────────────────────────
 const DEMO_KEY = "clipforge-demo";
 type DemoState = { projects: Project[]; sources: Source[]; jobs: Job[]; clips: Clip[] };

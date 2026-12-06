@@ -12,6 +12,14 @@ import { sourceRoutes } from "./routes/source.routes.js";
 import { jobRoutes } from "./routes/job.routes.js";
 import { clipRoutes } from "./routes/clip.routes.js";
 import { usageRoutes } from "./routes/usage.routes.js";
+import { integrationRoutes } from "./routes/integration.routes.js";
+import { socialRoutes, socialCallbackRoutes } from "./routes/social.routes.js";
+import { publishingRoutes } from "./routes/publishing.routes.js";
+import { notificationRoutes } from "./routes/notification.routes.js";
+import { analyticsRoutes } from "./routes/analytics.routes.js";
+
+/** OAuth callbacks arrive as top-level browser redirects; they authenticate via state. */
+const socialCors = cors({ origin: true, credentials: true });
 
 export function buildApp() {
   const app = express();
@@ -45,6 +53,13 @@ export function buildApp() {
   api.use("/jobs", authenticate, jobRoutes);
   api.use("/clips", authenticate, clipRoutes);
   api.use("/usage", authenticate, usageRoutes);
+  api.use("/social", authenticate, socialRoutes);
+  api.use("/integrations", authenticate, integrationRoutes);
+  api.use("/publishing", authenticate, publishingRoutes);
+  api.use("/notifications", authenticate, notificationRoutes);
+  api.use("/analytics", authenticate, analyticsRoutes);
+  // OAuth callbacks authenticate via the one-time state row, so they sit outside `authenticate`
+  app.use("/api/v1/social", socialCors, socialCallbackRoutes);
 
   app.use("/api/v1", api);
   app.use(notFoundHandler);

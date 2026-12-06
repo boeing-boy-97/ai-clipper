@@ -2,10 +2,12 @@ import { useState } from "react";
 import { api } from "../services/api";
 import type { Clip } from "../types";
 import { Button, Card, Pill } from "./ui";
+import { PublishDialog } from "./PublishDialog";
 
 export function ClipCard({ clip, onChanged }: { clip: Clip; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [title, setTitle] = useState(clip.title);
   const [start, setStart] = useState(clip.start_seconds);
   const [end, setEnd] = useState(clip.end_seconds);
@@ -78,11 +80,14 @@ export function ClipCard({ clip, onChanged }: { clip: Clip; onChanged: () => voi
           )}
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <Button onClick={download} disabled={busy || clip.status !== "completed"} style={{ flex: 1 }}>Download</Button>
+            <Button kind="ghost" onClick={() => setPublishing(true)} disabled={clip.status !== "completed"}>Publish</Button>
             <Button kind="ghost" onClick={() => setEditing(true)}>Edit</Button>
             <Button kind="danger" onClick={remove} disabled={busy}>Delete</Button>
           </div>
         </>
       )}
+
+      {publishing && <PublishDialog clip={clip} onClose={() => setPublishing(false)} onCreated={onChanged} />}
     </Card>
   );
 }
