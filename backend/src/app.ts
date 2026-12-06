@@ -58,6 +58,14 @@ export function buildApp() {
     }),
   );
 
+  // This service is an API, not a website: the frontend is deployed separately (Vercel).
+  // Serve the standard crawler directive so bots (search crawlers, AI scrapers) stay away
+  // from the API domain instead of probing it. This is an infrastructure file, not an API
+  // route — unknown API paths still return honest 404 JSON via notFoundHandler below.
+  app.get("/robots.txt", (_req, res) => {
+    res.type("text/plain").send("User-agent: *\nDisallow: /\n");
+  });
+
   const api = express.Router();
   api.use("/youtube", youtubeRoutes); // public metadata endpoints
   api.use("/auth-check", authenticate, (req, res) => res.json({ success: true, user: req.user }));
