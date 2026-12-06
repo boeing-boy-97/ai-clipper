@@ -11,6 +11,7 @@ import ProjectDetail from "./pages/ProjectDetail/ProjectDetail";
 import Clips from "./pages/Clips/Clips";
 import VideoEditor from "./pages/VideoEditor/VideoEditor";
 import Publishing from "./pages/Publishing/Publishing";
+import Analytics from "./pages/Analytics/Analytics";
 import CalendarPage from "./pages/Calendar/Calendar";
 import SocialAccounts from "./pages/SocialAccounts/SocialAccounts";
 import ApiIntegrations from "./pages/ApiIntegrations/ApiIntegrations";
@@ -50,6 +51,7 @@ export default function App() {
       <Route path="/clips" element={shell(<Clips />)} />
       <Route path="/publishing" element={shell(<Publishing />)} />
       <Route path="/calendar" element={shell(<CalendarPage />)} />
+      <Route path="/analytics" element={shell(<Analytics />)} />
       <Route path="/social-accounts" element={shell(<SocialAccounts />)} />
       <Route path="/integrations" element={shell(<ApiIntegrations />)} />
       <Route path="/owner" element={shell(<OwnerPanel />)} />

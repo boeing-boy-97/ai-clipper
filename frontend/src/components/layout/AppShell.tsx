@@ -23,6 +23,7 @@ const GROUPS: NavGroup[] = [
     items: [
       { to: "/publishing", label: "Publishing queue" },
       { to: "/calendar", label: "Content calendar" },
+      { to: "/analytics", label: "Analytics" },
     ],
   },
   {

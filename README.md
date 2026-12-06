@@ -7,7 +7,7 @@ in a dashboard.
 This repo is a working, deployable monorepo — not a mock. Verified as of 2026-12-06:
 **45/45 API smoke tests + 29/29 integration tests pass against a live Supabase project**,
 **21 worker + 11 publisher + 6 backend unit tests pass**, the frontend has **no failing
-network calls across all 14 routes** (checked in a real browser), and **FFmpeg rendering has
+network calls across all 12 authenticated routes** (checked in a real browser), and **FFmpeg rendering has
 been run for 9:16, 1:1 and 16:9 with subtitles**.
 
 What is *not* verified is anything that needs credentials or approval we do not have:

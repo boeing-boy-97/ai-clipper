@@ -88,6 +88,9 @@ approval would be required first. The metadata generator already emits TikTok-sh
 nothing publishes it.
 
 ### 12. Analytics — IMPLEMENTED AND TESTED (sync itself BLOCKED BY EXTERNAL CREDENTIALS)
+There is now a real `/analytics` page (it was a route in the spec with no screen). It reads
+per-post metrics, shows a platform comparison, a top-performing ranking, and explicitly
+renders `not provided` for any number a platform does not expose instead of a fake zero.
 `ac_platform_metrics` was previously **written by nothing**, so the analytics page could not
 show data by construction. New `metricsService` pulls from the official YouTube Data API and
 Instagram Graph API, stores the raw payload plus a normalised subset, and upserts on
@@ -124,7 +127,8 @@ RLS is enabled with 50 policies but is **not** the application boundary — docu
 `docs/audit.md` §2.3 as the convention reviewers must check on every route.
 
 ### 17. Frontend — IMPLEMENTED AND TESTED
-All 14 routes load against the live API with no failing requests. Account settings, owner
+All 12 authenticated routes (including the new Analytics page) plus the 3 public routes load
+against the live API with no failing requests. Account settings, owner
 panel, editor styling, publish dialog and notification bell were rewritten this pass to talk
 to real endpoints; none of them are decorative. Palette retuned to the mandated tokens
 (`#FFFFFF`, `#F5F6F8`, `#F8F9FB`, `#20242B`, `#68717D`, `#E3E6EB`, `#315E91`, `#264D78`,

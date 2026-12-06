@@ -1,0 +1,207 @@
+/* ============================================================
+   Global — cross-cutting base styles shared by every page.
+
+   Order matters: this file is imported after reset/typography so it can layer on top,
+   and before layout/utilities so component-level rules still win.
+
+   Keep this file small. Anything that belongs to one page or one component goes in that
+   page's or component's own stylesheet — never here.
+   ============================================================ */
+
+/* ── app canvas ── */
+body {
+  background: var(--bg);
+  color: var(--text);
+  min-width: 320px;
+  overflow-x: hidden;
+}
+
+::selection {
+  background: var(--primary-soft);
+  color: var(--text);
+}
+
+/* ── form controls ──
+   One definition for every text control so `.input` behaves identically in forms, modals,
+   tables and the editor. Heights and paddings are on the 4px scale. */
+.input,
+.select,
+.textarea {
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 10px;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  transition: border-color var(--t-fast), box-shadow var(--t-fast);
+}
+
+.input:hover:not(:disabled),
+.select:hover:not(:disabled),
+.textarea:hover:not(:disabled) {
+  border-color: var(--text-muted);
+}
+
+.input:focus,
+.select:focus,
+.textarea:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(49, 94, 145, 0.14);
+}
+
+.input:disabled,
+.select:disabled,
+.textarea:disabled {
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.input::placeholder,
+.textarea::placeholder {
+  color: var(--text-muted);
+}
+
+.textarea {
+  min-height: 96px;
+  resize: vertical;
+  line-height: 1.55;
+}
+
+/* Native colour inputs render as a swatch, not a text field. */
+.input[type="color"] {
+  padding: 3px;
+  min-height: 36px;
+  cursor: pointer;
+}
+
+.input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.input[type="color"]::-webkit-color-swatch {
+  border: 0;
+  border-radius: calc(var(--r-md) - 3px);
+}
+
+.select {
+  appearance: none;
+  padding-right: 30px;
+  /* Chevron drawn inline so the control needs no icon font or external asset. */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M6 9l6 6 6-6' stroke='%2368717d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+
+.input[type="range"] {
+  accent-color: var(--primary);
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.checkbox,
+.radio {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+/* Checkbox/radio inside a label line up with the text. */
+label > .checkbox,
+label > .radio {
+  flex: none;
+  margin: 0;
+}
+
+/* ── tables ──
+   Shared cell treatment. Individual pages add their own density modifiers. */
+.table th {
+  text-align: left;
+  font-size: var(--fs-xs);
+  font-weight: 560;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 10px var(--s-3);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.table td {
+  padding: 10px var(--s-3);
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.table td:first-child,
+.table th:first-child { padding-left: var(--s-4); }
+.table td:last-child,
+.table th:last-child { padding-right: var(--s-4); }
+
+/* ── code / mono values (ids, keys, durations) ── */
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-variant-ligatures: none;
+}
+
+code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  padding: 1px 5px;
+  border-radius: var(--r-sm);
+  background: var(--bg-subtle);
+  color: var(--text);
+}
+
+/* ── links inside body copy ── */
+.text-secondary { color: var(--text-secondary); }
+.text-muted { color: var(--text-muted); }
+.text-sm { font-size: var(--fs-sm); }
+.text-xs { font-size: var(--fs-xs); }
+.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── scrollbars ──
+   Neutral, thin scrollbars: default Linux/Windows scrollbars are heavy against this palette. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border: 3px solid var(--surface);
+  border-radius: var(--r-pill);
+}
+*::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+
+/* ── motion ──
+   Animations are feedback only. Users who ask for less get none. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ── print ──
+   Reports and invoices should be readable on paper. */
+@media print {
+  .sidebar,
+  .topbar,
+  .page-head__actions,
+  .notif { display: none !important; }
+  body { background: #fff; }
+  .content { padding: 0; }
+}

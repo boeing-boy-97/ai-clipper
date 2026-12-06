@@ -133,6 +133,25 @@ export const publishingApi = {
     apiCall<unknown[]>(`/publishing/calendar?from=${from ?? ""}&to=${to ?? ""}`),
 };
 
+/**
+ * Metrics are platform-specific: YouTube reports `viewCount`, Instagram reports `plays`
+ * and `reach`. The UI normalises them and shows "not provided" where a platform genuinely
+ * does not expose a number, rather than rendering a misleading zero.
+ */
+export type MetricRow = {
+  id: string;
+  platform: string;
+  external_post_id: string;
+  fetched_at: string;
+  publishing_job_id: string | null;
+  metrics: Record<string, number> | null;
+};
+
+export type TopPost = MetricRow & {
+  engagement: number;
+  ac_publishing_jobs?: { title: string | null; external_post_url: string | null } | null;
+};
+
 export const analyticsApi = {
   overview: () =>
     apiCall<{
@@ -140,8 +159,9 @@ export const analyticsApi = {
       posts_failed: number; accounts_connected: number; accounts_needing_reconnect: number;
       minutes_processed: number; estimated_cost_usd: number;
     }>("/analytics/overview"),
-  posts: () => apiCall<unknown[]>("/analytics/posts"),
-  topPerforming: () => apiCall<unknown[]>("/analytics/top-performing"),
+  /** One row per published post, with whatever the platform actually reports. */
+  posts: () => apiCall<MetricRow[]>("/analytics/posts"),
+  topPerforming: () => apiCall<TopPost[]>("/analytics/top-performing"),
   /** Pulls fresh numbers from the platforms' official APIs. */
   syncMetrics: () =>
     apiCall<{ checked: number; updated: number; skipped: number; failed: number; errors: { jobId: string; platform: string; message: string }[] }>(
