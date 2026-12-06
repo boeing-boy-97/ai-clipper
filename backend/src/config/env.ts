@@ -35,6 +35,53 @@ function encryptionKey(): string {
   return ""; // crypto.ts refuses to encrypt/decrypt without it rather than storing plaintext
 }
 
+/**
+ * In production, report EVERY missing/invalid required variable in one boot
+ * failure instead of crashing on the first one and forcing a restart loop per
+ * variable (on Render, each failed deploy named only SUPABASE_URL and the
+ * next missing secret surfaced on the next restart). The individual guards
+ * below (req/secret/encryptionKey) remain as safety nets.
+ */
+function assertProductionConfig(): void {
+  if (!isProd) return;
+  const problems: string[] = [];
+  if (!process.env.SUPABASE_URL) {
+    problems.push(
+      "SUPABASE_URL is required (Supabase Dashboard -> Project Settings -> API -> Project URL; on Render: service -> Environment)",
+    );
+  }
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    problems.push(
+      "SUPABASE_SERVICE_ROLE_KEY is required (same API page, service_role secret — server-side only, never expose it to the browser)",
+    );
+  }
+  if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 16) {
+    problems.push("JWT_SECRET must be set to at least 16 characters (generate: openssl rand -hex 32)");
+  }
+  if (!process.env.WORKER_TOKEN || process.env.WORKER_TOKEN.length < 16) {
+    problems.push(
+      "WORKER_TOKEN must be set to at least 16 characters and match the worker/publisher (generate: openssl rand -hex 24)",
+    );
+  }
+  const encryptionKeyValue = process.env.CREDENTIAL_ENCRYPTION_KEY ?? "";
+  if (!encryptionKeyValue) {
+    problems.push(
+      "CREDENTIAL_ENCRYPTION_KEY is required (base64 of exactly 32 bytes — generate: openssl rand -base64 32; must match the worker/publisher and any previously stored credentials)",
+    );
+  } else if (Buffer.from(encryptionKeyValue, "base64").length !== 32) {
+    problems.push("CREDENTIAL_ENCRYPTION_KEY must be 32 bytes, base64 encoded (openssl rand -base64 32)");
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `Invalid production configuration (${problems.length} problem${problems.length === 1 ? "" : "s"}):\n` +
+        problems.map((p) => `  - ${p}`).join("\n") +
+        `\nSee render.yaml and docs/deployment.md section 4b for the full Render environment variable list.`,
+    );
+  }
+}
+
+assertProductionConfig();
+
 export const env = {
   nodeEnv: process.env.NODE_ENV ?? "development",
   isProd: process.env.NODE_ENV === "production",

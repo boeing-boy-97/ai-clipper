@@ -16,8 +16,9 @@ Google AI Studio (Gemini).
 | `API_INTERNAL_URL` | worker/publisher only | Base URL of the API. Required for the automation hand-off: without it a finished run does not create publishing jobs and every workflow behaves manually. |
 
 In development these fall back to clearly-named `dev-only-*` values. In production the process
-throws at startup with the variable name, so a misconfigured deploy fails fast instead of
-running degraded.
+throws at startup listing **every** missing or invalid variable at once (with how to fix each),
+so a misconfigured deploy fails fast in a single, actionable log instead of crashing on one
+variable per restart — and never runs degraded.
 
 ## 1. Database (already provisioned for you)
 The schema lives in the **`autoclipper`** Supabase project. It was applied as the migrations
