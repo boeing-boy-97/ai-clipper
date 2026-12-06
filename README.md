@@ -4,9 +4,16 @@ Paste a YouTube link → the pipeline imports the video, transcribes it, finds t
 moments, cuts them to vertical clips with burned-in captions, and serves them (privately)
 in a dashboard.
 
-This repo is a working, deployable monorepo — not a mock. It has been verified end-to-end:
-**28/28 API tests + 29/29 integration tests pass against a live Supabase project**, **11/11 worker and 11/11 publisher unit tests pass**,
-and **FFmpeg rendering has been run for 9:16, 1:1 and 16:9 with subtitles**.
+This repo is a working, deployable monorepo — not a mock. Verified as of 2026-12-06:
+**45/45 API smoke tests + 29/29 integration tests pass against a live Supabase project**,
+**21 worker + 11 publisher + 6 backend unit tests pass**, the frontend has **no failing
+network calls across all 14 routes** (checked in a real browser), and **FFmpeg rendering has
+been run for 9:16, 1:1 and 16:9 with subtitles**.
+
+What is *not* verified is anything that needs credentials or approval we do not have:
+live YouTube/Instagram publishing, real transcription/AI output, and OAuth consent screens.
+See `docs/audit.md` for open security findings and `docs/DELIVERY-REPORT.md` for the
+per-feature status table.
 
 ---
 
