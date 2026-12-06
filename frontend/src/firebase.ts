@@ -108,7 +108,13 @@ export function handleFirestoreError(
 }
 
 export async function syncUserProfile(user: User, provider: "google" | "password"): Promise<void> {
-  if (!user.emailVerified || !user.email) return;
+  // Sync the profile for every signed-in user that has an email. Email
+  // verification is NOT required: the backend provisions the Supabase user from
+  // the Firebase identity regardless of verification status, so gating the
+  // Firestore profile on emailVerified would leave email/password users (whose
+  // emails are unverified by default) without a profile document and break any
+  // part of the app that reads it.
+  if (!user.email) return;
   const path = `users/${user.uid}`;
   const ref = doc(db, "users", user.uid);
   const displayName = (user.displayName || user.email.split("@")[0] || "User").trim().slice(0, 120);
