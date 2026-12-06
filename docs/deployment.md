@@ -158,6 +158,24 @@ SUPABASE_SERVICE_ROLE_KEY=... bash scripts/smoke-test.sh
 ```
 Then do one real video by hand and watch the worker logs through all 9 stages.
 
+### Service endpoints
+
+The backend is an API-only service (the frontend is deployed separately on Vercel), so `/`
+returns a service descriptor, not a website:
+
+```bash
+curl https://<api>/                 # service descriptor (name/status/environment/message)
+curl https://<api>/api/health      # process liveness — always 200 while the process runs
+curl https://<api>/api/ready       # readiness — 200 when all deps (Supabase) are reachable, 503 otherwise
+curl https://<api>/health          # Render health-check target (lightweight, no dependency probes)
+curl https://<api>/robots.txt      # crawler directive (Disallow: /)
+```
+
+`/api/health` only confirms the process is alive; `/api/ready` is the deep check that fails
+honestly (503) when a required production dependency is down. Point load balancers / monitors
+at `/api/ready`; keep `/health` for the Render health check so a transient DB blip does not
+flap the service.
+
 ## Local worker without Docker
 Needs `ffmpeg` + `ffprobe` on PATH and DejaVu fonts for captions:
 ```bash
