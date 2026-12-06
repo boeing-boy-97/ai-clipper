@@ -7,6 +7,7 @@ import { logger } from "./utils/logger.js";
 import { authenticate } from "./middleware/authenticate.js";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
 import { rateLimitStore } from "./middleware/rateLimit.js";
+import { evaluateReadiness } from "./services/readiness.js";
 import { youtubeRoutes } from "./routes/youtube.routes.js";
 import { projectRoutes } from "./routes/project.routes.js";
 import { sourceRoutes } from "./routes/source.routes.js";
@@ -45,6 +46,48 @@ export function buildApp() {
   app.use(express.json({ limit: "1mb" }));
   app.use(pinoHttp({ logger, autoLogging: { ignore: (r) => r.url === "/health" } }));
 
+  // This service is an API, not a website: the frontend is deployed separately (Vercel).
+  // The root path answers with a service descriptor instead of the generic 404, so the
+  // documented landing point of the API is explicit. It exposes no secrets or internal
+  // infrastructure details; real diagnostics live under /health and /api/ready.
+  app.get("/", (_req, res) =>
+    res.json({
+      success: true,
+      name: "AI Clipper API",
+      status: "running",
+      environment: env.isProd ? "production" : "development",
+      message: "Backend is operational. Frontend is deployed separately.",
+    }),
+  );
+
+  // Process-level liveness: confirms this instance is running and accepting requests.
+  // It does NOT probe dependencies — use /api/ready for that, so a slow dependency
+  // never turns a running process into an unhealthy one for the load balancer.
+  app.get("/api/health", (_req, res) =>
+    res.json({
+      status: "ok",
+      service: "ai-clipper-api",
+      storage: env.storageDriver,
+      youtube_download: env.youtubeDownloadEnabled,
+      time: new Date().toISOString(),
+    }),
+  );
+
+  // Readiness: probes required production dependencies (Supabase). Reports 503 when
+  // any required dependency is unavailable, so traffic is not routed to a degraded
+  // instance. The response contains only booleans and generic error text — no secrets.
+  app.get("/api/ready", async (_req, res) => {
+    const { ready, checks } = await evaluateReadiness();
+    res.status(ready ? 200 : 503).json({
+      success: ready,
+      status: ready ? "ready" : "not_ready",
+      checks,
+      time: new Date().toISOString(),
+    });
+  });
+
+  // Render's health check points at /health: lightweight, no dependency probes, so a
+  // transient database blip does not flap the service. /api/ready is the deep check.
   app.get("/health", (_req, res) =>
     res.json({
       status: "ok",

@@ -56,6 +56,31 @@ type ServiceTokenRow = {
 
 const TOKEN_RE = /^[A-Za-z0-9._~+/=-]{16,200}$/;
 const USAGE_WRITE_INTERVAL_MS = 60_000;
+/**
+ * The database lookup in resolveServiceToken must be bounded. A presented-but-unknown
+ * token skips the fast env comparison and queries ac_service_tokens; if Supabase is slow
+ * or down, an unbounded fetch hangs the request (and every internal call behind it)
+ * instead of failing. The timeout turns a dependency outage into an honest error rather
+ * than an indefinite hang.
+ */
+const DB_LOOKUP_TIMEOUT_MS = 5_000;
+
+function withTimeout<T>(promise: PromiseLike<T>, ms: number, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    timer.unref?.();
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
 
 function sha256(value: string): string {
   return crypto.createHash("sha256").update(value).digest("hex");
@@ -151,12 +176,28 @@ export async function resolveServiceToken(raw: string): Promise<ServicePrincipal
   }
 
   // Database path: named tokens issued by the rotation CLI, with scopes and revocation.
+  // A wrong token must be rejected as 401 even when the database is degraded: returning
+  // 500 here would leak dependency health to an unauthenticated caller. Fail closed
+  // (return null, which becomes 401) and log the real error for operators instead.
   const hash = sha256(raw);
-  const { data, error } = await supabaseAdmin
-    .from("ac_service_tokens")
-    .select("id, name, token_hash, scopes, expires_at, revoked_at, last_used_at")
-    .eq("token_hash", hash)
-    .maybeSingle<ServiceTokenRow>();
+  let data: ServiceTokenRow | null = null;
+  let error: { message: string } | null = null;
+  try {
+    const result = await withTimeout(
+      supabaseAdmin
+        .from("ac_service_tokens")
+        .select("id, name, token_hash, scopes, expires_at, revoked_at, last_used_at")
+        .eq("token_hash", hash)
+        .maybeSingle<ServiceTokenRow>(),
+      DB_LOOKUP_TIMEOUT_MS,
+      "Service token lookup",
+    );
+    data = result?.data ?? null;
+    error = result?.error ?? null;
+  } catch (e) {
+    logger.warn({ err: e instanceof Error ? e.message : e }, "service token lookup failed");
+    return null;
+  }
   if (error || !data) return null;
   if (data.revoked_at) {
     logger.warn({ tokenName: data.name }, "revoked service token presented");
