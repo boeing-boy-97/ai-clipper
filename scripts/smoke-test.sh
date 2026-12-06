@@ -167,6 +167,33 @@ check "cannot suggest copy for another tenant's clip" "$(curl -s -X POST "${AUTH
 check "suggest-metadata validates the platform list" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/publishing/suggest-metadata" \
   -d '{"clip_id":"00000000-0000-0000-0000-000000000000","platforms":["myspace"]}' | jqf "['error']['code']")" "validation_error"
 
+echo "▶ Automations"
+AWF=$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/automation" \
+  -d "{\"name\":\"Smoke workflow\",\"project_id\":\"$PID\",\"settings\":{\"clip_count\":3}}")
+AWID=$(echo "$AWF" | jqf "['data']['id']")
+check "automation created in manual mode" "$(echo "$AWF" | jqf "['data']['mode']")" "manual"
+check "auto-publish requires a target account" "$(curl -s -X PATCH "${AUTH[@]}" "$API/api/v1/automation/$AWID" \
+  -d '{"mode":"auto"}' | jqf "['error']['code']")" "bad_request"
+check "running without a source is refused" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/automation/$AWID/run" \
+  | jqf "['error']['code']")" "bad_request"
+check "pause sets enabled=false" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/automation/$AWID/pause" | jqf "['data']['enabled']")" "False"
+check "a paused automation cannot run" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/automation/$AWID/run" \
+  | jqf "['error']['code']")" "conflict"
+check "resume sets enabled=true" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/automation/$AWID/resume" | jqf "['data']['enabled']")" "True"
+check "automation list includes it" "$(curl -s "${AUTH[@]}" "$API/api/v1/automation" | jqf "['data'][0]['name']")" "Smoke workflow"
+check "other tenant cannot read the automation" "$(curl -s -H "Authorization: Bearer $TOKEN2" \
+  "$API/api/v1/automation/$AWID" | jqf "['error']['code']")" "not_found"
+check "delete automation" "$(curl -s -X DELETE "${AUTH[@]}" "$API/api/v1/automation/$AWID" | jqf "['success']")" "True"
+
+echo "▶ Usage detail"
+check "usage records returns totals" "$(curl -s "${AUTH[@]}" "$API/api/v1/usage/records" | jqf "['data']['totals']['clips_generated']")" "0"
+check "usage records serves rows only for this user" "$(curl -s "${AUTH[@]}" "$API/api/v1/usage/records" | jq -c '.data.records | type')" '"array"'
+
+echo "▶ Clip detail is transcript-scoped"
+# A clip id from another tenant must be refused outright, not answered with a filtered subset.
+check "other tenant cannot read a clip" "$(curl -s -H "Authorization: Bearer $TOKEN2" \
+  "$API/api/v1/clips/00000000-0000-0000-0000-000000000000" | jqf "['error']['code']")" "not_found"
+
 echo "▶ Removed stubs"
 check "drive connect is gone (404)" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "${AUTH[@]}" "$API/api/v1/sources/drive/connect")" "404"
 

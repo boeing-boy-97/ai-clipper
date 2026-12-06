@@ -265,6 +265,74 @@ export const settingsApi = {
   effective: () => apiCall<EffectiveSettings>("/settings/effective"),
 };
 
+// ─────────────────────────── automations ───────────────────────────
+export type AutomationMode = "manual" | "bulk" | "auto";
+
+export type AutomationRun = {
+  id: string;
+  workflow_id: string;
+  project_id: string | null;
+  job_id: string | null;
+  status: "running" | "completed" | "failed" | "cancelled";
+  checkpoint: string | null;
+  started_at: string;
+  finished_at: string | null;
+};
+
+export type Automation = {
+  id: string;
+  name: string;
+  project_id: string | null;
+  enabled: boolean;
+  mode: AutomationMode;
+  auto_approve: boolean;
+  auto_publish: boolean;
+  target_account_ids: string[];
+  settings: Record<string, unknown>;
+  schedule: Record<string, unknown> | null;
+  created_at: string;
+  updated_at: string;
+  last_run?: AutomationRun | null;
+  runs?: AutomationRun[];
+};
+
+export type AutomationRunDetail = AutomationRun & {
+  workflow: { id: string; name: string };
+  job: {
+    id: string; status: string; stage: string; progress: number; message: string;
+    checkpoint: string | null; error_code: string | null; error_message: string | null;
+    created_at: string; finished_at: string | null;
+  } | null;
+};
+
+export const automationApi = {
+  list: () => apiCall<Automation[]>("/automation"),
+  get: (id: string) => apiCall<Automation>(`/automation/${id}`),
+  create: (input: {
+    name: string;
+    project_id?: string | null;
+    source_id?: string | null;
+    settings?: Record<string, unknown>;
+    target_account_ids?: string[];
+    mode?: AutomationMode;
+    enabled?: boolean;
+  }) => apiCall<Automation>("/automation", { method: "POST", body: JSON.stringify(input) }),
+  update: (id: string, patch: Partial<{
+    name: string; enabled: boolean; mode: AutomationMode;
+    settings: Record<string, unknown>; target_account_ids: string[]; source_id: string;
+  }>) => apiCall<Automation>(`/automation/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  remove: (id: string) => apiCall<unknown>(`/automation/${id}`, { method: "DELETE" }),
+  run: (id: string) => apiCall<{ run_id: string; job_id: string; status: string }>(
+    `/automation/${id}/run`, { method: "POST" },
+  ),
+  pause: (id: string) => apiCall<Automation>(`/automation/${id}/pause`, { method: "POST" }),
+  resume: (id: string) => apiCall<Automation>(`/automation/${id}/resume`, { method: "POST" }),
+  cancelRun: (id: string, run_id: string) => apiCall<unknown>(
+    `/automation/${id}/cancel`, { method: "POST", body: JSON.stringify({ run_id }) },
+  ),
+  runDetail: (runId: string) => apiCall<AutomationRunDetail>(`/automation/runs/${runId}`),
+};
+
 // ─────────────────────────── owner / admin ───────────────────────────
 export type AdminUser = {
   id: string;

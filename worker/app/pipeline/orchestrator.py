@@ -16,6 +16,7 @@ from app.media.audio_extractor import extract_audio
 from app.media.probe import MediaError, probe
 from app.media.thumbnail import make_thumbnail
 from app.notifications.notifier import job_completed, job_failed, job_retrying
+from app.pipeline import checkpoints
 from app.pipeline.state_manager import StageCancelled, StateManager
 from app.rendering.output_validator import validate_output
 from app.rendering.renderer import render_clip
@@ -78,6 +79,41 @@ def settings_for(job: dict, project: dict) -> dict:
 # ─────────────────────────────────────────────────────────────────
 # PROCESS (full pipeline)
 # ─────────────────────────────────────────────────────────────────
+def _resume_point(job: dict) -> str | None:
+    """Furthest durable checkpoint for this job, from the job row or its workflow run."""
+    run = None
+    if job.get("workflow_run_id"):
+        rows = repository.select("ac_workflow_runs", {"id": f"eq.{job['workflow_run_id']}", "limit": "1"})
+        run = rows[0] if rows else None
+    return checkpoints.current(job, run)
+
+
+def _resume_transcript(job: dict):
+    """Reuse a transcript this job already produced instead of paying for another one."""
+    rows = repository.select("ac_transcripts", {
+        "job_id": f"eq.{job['id']}", "project_id": f"eq.{job['project_id']}",
+        "order": "created_at.desc", "limit": "1",
+    })
+    if not rows:
+        return None, None, None
+    transcript = rows[0]
+    segs = repository.select("ac_transcript_segments", {
+        "transcript_id": f"eq.{transcript['id']}", "order": "idx.asc", "limit": "20000",
+    })
+    if not segs:
+        return None, None, None
+    segments = [
+        {"idx": r["idx"], "start": float(r["start_seconds"]), "end": float(r["end_seconds"]), "text": r["text"]}
+        for r in segs
+    ]
+    return transcript["id"], segments, {
+        "language": transcript.get("language"),
+        "full_text": transcript.get("full_text") or "",
+        "word_count": transcript.get("word_count") or 0,
+        "model": transcript.get("model"),
+    }
+
+
 def run_process_job(job: dict) -> dict:
     job_id = job["id"]
     project = repository.get_project(job["project_id"])
@@ -85,6 +121,12 @@ def run_process_job(job: dict) -> dict:
     state = StateManager(job)
     started = time.time()
     counters = {"ai_in": 0, "ai_out": 0, "render_seconds": 0.0, "clips": 0}
+    resume_from = _resume_point(job)
+    if resume_from:
+        log.info("job %s resuming from checkpoint %s", job_id, resume_from)
+
+    def mark(name: str) -> None:
+        checkpoints.save(job_id=job_id, workflow_run_id=job.get("workflow_run_id"), checkpoint=name)
 
     with Workspace(CONFIG.temp_root, job_id) as ws:
         # 1 ── validate + import
@@ -114,36 +156,55 @@ def run_process_job(job: dict) -> dict:
             "import_status": "ready", "authorization_status": "verified", "error_message": None,
         })
         state.stage("probing", f"Video OK — {info['duration_seconds'] / 60:.1f} min, {info['width']}x{info['height']}")
+        mark("MEDIA_INSPECTED")
 
-        # 2 ── audio
-        state.stage("extracting_audio", "Extracting audio track")
-        audio = extract_audio(local, ws.path("audio", "audio.mp3"))
+        # 2 ── audio  +  3 ── transcribe
+        # Resume path: transcription is the most expensive stage, so if this job already
+        # produced a transcript we reuse it rather than paying for it twice.
+        transcript_id, segments, cached = None, None, None
+        if checkpoints.reached(resume_from, "TRANSCRIPTION_COMPLETED"):
+            transcript_id, segments, cached = _resume_transcript(job)
+            if transcript_id:
+                state.stage("transcribing", f"Reusing stored transcript ({cached['word_count']} words)")
+                log.info("job %s resumed with existing transcript %s", job_id, transcript_id)
 
-        # 3 ── transcribe
-        state.stage("transcribing", "Transcribing speech")
-        transcript = transcribe_audio(
-            audio, ws.root, language=settings["language"],
-            on_chunk=lambda done, total: state.intra("transcribing", done / total, f"Transcribed chunk {done}/{total}"),
-        )
-        if not transcript["segments"]:
-            raise MediaError("No speech detected in this video")
+        if not transcript_id:
+            state.stage("extracting_audio", "Extracting audio track")
+            audio = extract_audio(local, ws.path("audio", "audio.mp3"))
+            mark("AUDIO_EXTRACTED")
 
-        transcript_id = repository.save_transcript(
-            {
-                "project_id": job["project_id"], "source_id": job["source_id"], "user_id": job["user_id"],
-                "job_id": job_id, "language": transcript["language"],
-                "model": transcript.get("model"), "full_text": transcript["full_text"][:60000],
-                "word_count": transcript["word_count"], "status": "ready",
-            },
-            [
-                {"idx": s["idx"], "start_seconds": s["start"], "end_seconds": s["end"], "text": s["text"][:2000]}
-                for s in transcript["segments"]
-            ],
-        )
-        (ws.path("transcript", "transcript.json")).write_text(
-            json.dumps(transcript, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        state.stage("transcribing", f"Transcript ready ({transcript['word_count']} words)")
+            state.stage("transcribing", "Transcribing speech")
+            fresh = transcribe_audio(
+                audio, ws.root, language=settings["language"],
+                on_chunk=lambda done, total: state.intra("transcribing", done / total, f"Transcribed chunk {done}/{total}"),
+            )
+            if not fresh["segments"]:
+                raise MediaError("No speech detected in this video")
+
+            transcript_id = repository.save_transcript(
+                {
+                    "project_id": job["project_id"], "source_id": job["source_id"], "user_id": job["user_id"],
+                    "job_id": job_id, "language": fresh["language"],
+                    "model": fresh.get("model"), "full_text": fresh["full_text"][:60000],
+                    "word_count": fresh["word_count"], "status": "ready",
+                },
+                [
+                    {"idx": s["idx"], "start_seconds": s["start"], "end_seconds": s["end"], "text": s["text"][:2000]}
+                    for s in fresh["segments"]
+                ],
+            )
+            (ws.path("transcript", "transcript.json")).write_text(
+                json.dumps(fresh, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            segments = fresh["segments"]
+            cached = {
+                "language": fresh["language"], "full_text": fresh["full_text"],
+                "word_count": fresh["word_count"], "model": fresh.get("model"),
+            }
+            state.stage("transcribing", f"Transcript ready ({fresh['word_count']} words)")
+            mark("TRANSCRIPTION_COMPLETED")
+
+        transcript = {"segments": segments, **cached}
 
         # 4 ── AI moment detection (with graceful heuristic fallback)
         state.stage("analyzing", "AI is finding the best moments")
@@ -185,6 +246,7 @@ def run_process_job(job: dict) -> dict:
             for c in chosen
         ])
         log.info("selected %d of %d valid candidates", len(chosen), len(valid))
+        mark("CANDIDATES_SELECTED")
 
         # 6 ── render each clip
         state.stage("rendering", "Rendering vertical clips")
@@ -232,6 +294,8 @@ def run_process_job(job: dict) -> dict:
         if not rendered:
             raise MediaError("Every clip failed to render")
 
+        mark("CLIPS_RENDERED")
+
         # 7 ── upload
         state.stage("uploading", f"Uploading {len(rendered)} clip(s)")
         base = f"users/{job['user_id']}/projects/{job['project_id']}"
@@ -250,6 +314,8 @@ def run_process_job(job: dict) -> dict:
                 "duration_seconds": item["meta"]["duration_seconds"], "error_message": None,
             })
             counters["clips"] += 1
+
+        mark("CLIPS_UPLOADED")
 
         # 8 ── bookkeeping
         repository.update_source(job["source_id"], {"object_key": source.get("object_key") or local.name})

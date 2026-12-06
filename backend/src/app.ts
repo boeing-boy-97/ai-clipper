@@ -18,6 +18,7 @@ import { publishingRoutes } from "./routes/publishing.routes.js";
 import { notificationRoutes } from "./routes/notification.routes.js";
 import { analyticsRoutes } from "./routes/analytics.routes.js";
 import { settingsRoutes } from "./routes/settings.routes.js";
+import { automationRoutes } from "./routes/automation.routes.js";
 import { adminRoutes } from "./routes/admin.routes.js";
 
 /** OAuth callbacks arrive as top-level browser redirects; they authenticate via state. */
@@ -62,6 +63,7 @@ export function buildApp() {
   api.use("/analytics", authenticate, analyticsRoutes);
   api.use("/settings", authenticate, settingsRoutes);
   api.use("/admin", authenticate, adminRoutes);
+  api.use("/automation", authenticate, automationRoutes);
   // OAuth callbacks authenticate via the one-time state row, so they sit outside `authenticate`
   app.use("/api/v1/social", socialCors, socialCallbackRoutes);
 

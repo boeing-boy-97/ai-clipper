@@ -16,6 +16,7 @@ const GROUPS: NavGroup[] = [
       { to: "/dashboard", label: "Projects" },
       { to: "/clips", label: "Clips" },
       { to: "/new", label: "Create automation" },
+      { to: "/automations", label: "Automations" },
     ],
   },
   {
@@ -32,6 +33,7 @@ const GROUPS: NavGroup[] = [
       { to: "/social-accounts", label: "Social accounts" },
       { to: "/integrations", label: "API integrations" },
       { to: "/owner", label: "Owner panel" },
+      { to: "/usage", label: "Usage & billing" },
       { to: "/settings", label: "Account settings" },
     ],
   },

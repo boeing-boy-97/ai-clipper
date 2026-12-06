@@ -1,0 +1,47 @@
+.usage { display: flex; flex-direction: column; }
+
+.usage-meters { display: grid; gap: var(--s-5); grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+
+.usage-meter { display: flex; flex-direction: column; gap: 6px; }
+.usage-meter__head {
+  display: flex; justify-content: space-between; align-items: baseline;
+  font-size: var(--fs-sm); color: var(--text-secondary);
+}
+.usage-meter__track {
+  height: 8px; border-radius: var(--r-pill);
+  background: var(--bg-subtle); overflow: hidden;
+}
+.usage-meter__fill { height: 100%; border-radius: var(--r-pill); transition: width var(--t-base); }
+.usage-meter__fill--ok { background: var(--primary); }
+.usage-meter__fill--warning { background: var(--warning); }
+.usage-meter__fill--danger { background: var(--danger); }
+.usage-meter__foot {
+  display: flex; justify-content: space-between;
+  font-size: var(--fs-xs); color: var(--text-muted);
+}
+
+.usage-grid { display: grid; gap: var(--s-4); grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-items: start; }
+
+.usage-totals { display: grid; gap: var(--s-3); grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+.usage-totals dt { font-size: var(--fs-xs); color: var(--text-muted); }
+.usage-totals dd {
+  margin: 2px 0 0; font-size: var(--fs-xl); font-weight: 650;
+  color: var(--text); font-variant-numeric: tabular-nums;
+}
+.usage-note { margin: var(--s-4) 0 0; font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.55; }
+
+.usage-list { display: flex; flex-direction: column; }
+.usage-list li {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s-3);
+  padding: 9px 0; border-bottom: 1px solid var(--border);
+  font-size: var(--fs-sm); color: var(--text-secondary);
+}
+.usage-list li:last-child { border-bottom: 0; padding-bottom: 0; }
+
+.cell-strong { font-weight: 560; color: var(--text); }
+.cell-mono { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-muted); }
+.cell-muted { color: var(--text-muted); font-size: var(--fs-xs); }
+
+@media (max-width: 620px) {
+  .usage-totals dd { font-size: var(--fs-lg); }
+}

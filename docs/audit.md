@@ -88,7 +88,19 @@ and Instagram Graph API, stores the raw payload plus a normalised subset, upsert
 `(user_id, platform, external_id)`, and never fabricates a metric a platform does not
 return. Exposed as `POST /analytics/sync` and run from the publisher tick.
 
-### 1.9 Dead and half-built endpoints
+### 1.9 Cross-tenant transcript leak in clip detail (High)
+
+`getClip` fetched `ac_transcript_segments` filtered **only by time range**:
+`.gte("end_seconds", clip.start_seconds).lte("start_seconds", clip.end_seconds)`. Owning a
+clip says nothing about the transcript, so any tenant's words falling inside that window were
+returned alongside the clip — one clip id plus a wide time range was enough to read other
+customers' content.
+
+**Fix:** the clip's own transcript is resolved first (`project_id` + `user_id`), segments are
+scoped to that `transcript_id`, and an unknown transcript yields no segments rather than a
+table-wide range scan.
+
+### 1.10 Dead and half-built endpoints
 
 - `POST /sources/drive/connect` returned a hard `501` from a route no UI called. **Removed**,
   with a comment explaining that Drive import needs a `drive.readonly` grant that no current

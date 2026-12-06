@@ -29,6 +29,8 @@ export async function createProcessJob(params: {
   sourceId: string;
   settings: Partial<ClipSettings>;
   idempotencyKey?: string;
+  /** Links the job to an automation run so checkpoints are visible on the run. */
+  workflowRunId?: string;
 }) {
   const { data: source, error: sErr } = await supabaseAdmin
     .from("ac_media_sources")
@@ -69,6 +71,7 @@ export async function createProcessJob(params: {
       progress: 0,
       message: "Waiting for a worker",
       idempotency_key: params.idempotencyKey ?? null,
+      workflow_run_id: params.workflowRunId ?? null,
       payload: { settings: params.settings },
     })
     .select("*")

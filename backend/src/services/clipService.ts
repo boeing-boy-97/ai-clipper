@@ -42,14 +42,33 @@ export async function listClips(projectId: string, userId: string) {
 
 export async function getClip(clipId: string, userId: string) {
   const clip = await assertClipOwner(clipId, userId);
-  const { data: segments } = await supabaseAdmin
-    .from("ac_transcript_segments").select("start_seconds, end_seconds, text, idx")
-    .gte("end_seconds", clip.start_seconds).lte("start_seconds", clip.end_seconds);
+
+  /**
+   * Segments must be scoped to *this* clip's transcript.
+   *
+   * The previous version filtered only by time range, which meant every tenant's words
+   * that happened to fall inside those seconds were returned — a cross-tenant transcript
+   * leak via any clip id. Ownership of the clip proves nothing about the transcript, so we
+   * resolve the clip's own transcript first and fail closed if it is unknown.
+   */
+  const { data: transcript } = await supabaseAdmin
+    .from("ac_transcripts").select("id")
+    .eq("project_id", clip.project_id).eq("user_id", userId)
+    .order("created_at", { ascending: false }).limit(1).maybeSingle();
+
+  const segments = transcript
+    ? (await supabaseAdmin
+        .from("ac_transcript_segments").select("start_seconds, end_seconds, text, idx")
+        .eq("transcript_id", transcript.id)
+        .gte("end_seconds", clip.start_seconds).lte("start_seconds", clip.end_seconds)
+        .order("idx")).data
+    : [];
+
   return {
     ...clip,
     preview_url: clip.object_key ? await storage.createDownloadUrl(clip.object_key) : null,
     thumbnail_url: clip.thumbnail_key ? await storage.createDownloadUrl(clip.thumbnail_key) : null,
-    segments: (segments ?? []).sort((a, b) => a.idx - b.idx),
+    segments: segments ?? [],
   };
 }
 
