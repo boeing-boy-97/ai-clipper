@@ -1,9 +1,11 @@
 import { Router } from "express";
 import { z } from "zod";
 import {
-  cancelRun, createWorkflow, deleteWorkflow, getRun, getWorkflow, listWorkflows,
-  setEnabled, startRun, updateWorkflow,
+  cancelRun, createWorkflow, deleteWorkflow, getRun, getWorkflow, handOffRunToPublishing,
+  listWorkflows, runDueWorkflows, setEnabled, startRun, updateWorkflow,
 } from "../services/automationService.js";
+import { env } from "../config/env.js";
+import { forbidden } from "../utils/errors.js";
 import { audit } from "../utils/audit.js";
 import { rateLimit } from "../middleware/rateLimit.js";
 
@@ -29,7 +31,12 @@ const createSchema = z.object({
   target_account_ids: z.array(z.string().uuid()).max(20).optional(),
   mode: z.enum(["manual", "bulk", "auto"]).default("manual"),
   enabled: z.boolean().optional(),
+  /**
+   * Cadence for unattended runs. Omitting the schedule (or omitting `intervalMinutes`) means the
+   * workflow only ever runs when a human presses Run — the safe default.
+   */
   schedule: z.object({
+    intervalMinutes: z.number().int().min(15).max(10080).optional(),
     timezone: z.string().max(64).optional(),
     maxPerDay: z.number().int().min(1).max(50).optional(),
     minIntervalMinutes: z.number().int().min(0).max(1440).optional(),
@@ -132,5 +139,44 @@ automationRoutes.post("/:id/cancel", async (req, res, next) => {
 automationRoutes.get("/runs/:runId", async (req, res, next) => {
   try {
     res.json({ success: true, data: await getRun(req.params.runId, req.user!.id) });
+  } catch (e) { next(e); }
+});
+
+/**
+ * Internal scheduler surface.
+ *
+ * Mounted *outside* `authenticate` in app.ts — exactly like the OAuth callback router — because
+ * the caller is the publisher container or a Railway cron, which holds the shared worker token and
+ * no user session. Registering it before the authenticated router on the same prefix keeps the
+ * user-facing paths untouched: anything this router does not match falls through.
+ *
+ * Both endpoints can act on other tenants' workflows, so the worker token is the only acceptable
+ * identity here. Never expose them from a browser session.
+ */
+export const automationInternalRoutes = Router();
+
+/** Start every workflow that is due. Safe to call as often as you like — claims are compare-and-set. */
+automationInternalRoutes.post("/tick", async (req, res, next) => {
+  try {
+    const token = req.headers["x-worker-token"];
+    if (!env.workerToken || token !== env.workerToken) throw forbidden("Worker token required");
+    const limit = Number(req.body?.limit ?? 5);
+    const result = await runDueWorkflows({ limit: Number.isFinite(limit) ? limit : 5 });
+    res.json({ success: true, data: result });
+  } catch (e) { next(e); }
+});
+
+/** Apply a workflow's consent mode once its run's clips exist. */
+automationInternalRoutes.post("/runs/:runId/handoff", async (req, res, next) => {
+  try {
+    // Compare against the *configured* secret. An earlier draft compared the header to itself,
+    // which is always false and left this endpoint open to anyone — the regression test in
+    // test/services.test.mjs now guards the shape of this check.
+    const token = req.headers["x-worker-token"];
+    if (!env.workerToken || token !== env.workerToken) throw forbidden("Worker token required");
+    const result = await handOffRunToPublishing(req.params.runId);
+    await audit(req, "automation.run.handoff", { type: "automation_run", id: req.params.runId },
+      { queued: result.queued, reason: result.reason });
+    res.json({ success: true, data: result });
   } catch (e) { next(e); }
 });

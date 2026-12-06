@@ -2,6 +2,7 @@ import { supabaseAdmin } from "../config/supabase.js";
 import { badRequest, conflict, forbidden, notFound, serverError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 import { createProcessJob } from "./jobService.js";
+import { createPublishingJobs } from "./publishingService.js";
 import { notify } from "./notificationService.js";
 
 /**
@@ -32,6 +33,33 @@ export type WorkflowInput = {
   enabled?: boolean;
   schedule?: { timezone?: string; maxPerDay?: number; minIntervalMinutes?: number } | null;
 };
+
+/**
+ * Schedule shape stored on the workflow.
+ *
+ * `intervalMinutes` is the cadence; the other fields bound how much the scheduler may do without a
+ * human noticing. Time zone is stored but not used for arithmetic — all scheduling is absolute
+ * (UTC instants in `next_run_at`), which is what the UI displays as local time. Storing a wall-clock
+ * "09:00 local" instead would need DST handling and could run twice or not at all on a clock change.
+ */
+export type ScheduleSettings = {
+  intervalMinutes?: number;
+  timezone?: string;
+  maxPerDay?: number;
+  minIntervalMinutes?: number;
+  next_run_at?: string | null;
+};
+
+const MIN_INTERVAL_MINUTES = 15;
+
+/** Earliest instant the scheduler may start this workflow again. NULL ⇒ never scheduled. */
+function computeNextRun(schedule: Record<string, unknown>, from = new Date()): string | null {
+  const raw = schedule as ScheduleSettings;
+  const interval = Number(raw.intervalMinutes ?? 0);
+  if (!Number.isFinite(interval) || interval <= 0) return null;
+  const effective = Math.max(MIN_INTERVAL_MINUTES, Math.min(interval, Number(raw.minIntervalMinutes ?? 0) || interval) || interval);
+  return new Date(from.getTime() + Math.max(MIN_INTERVAL_MINUTES, effective) * 60_000).toISOString();
+}
 
 const MODE_TO_FLAGS: Record<AutomationMode, { autoApprove: boolean; autoPublish: boolean }> = {
   // Manual is the default for a first release: a human reviews every clip.
@@ -80,6 +108,7 @@ export type PresentedWorkflow = {
   target_account_ids: string[];
   settings: Record<string, unknown>;
   schedule: Record<string, unknown> | null;
+  next_run_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -97,6 +126,7 @@ export function presentWorkflow(row: Record<string, unknown>): PresentedWorkflow
     target_account_ids: (row.target_account_ids as string[]) ?? [],
     settings: (row.settings as Record<string, unknown>) ?? {},
     schedule: (row.schedule_settings as Record<string, unknown> | null) ?? null,
+    next_run_at: (row.next_run_at as string | null) ?? null,
     created_at: row.created_at as string,
     updated_at: row.updated_at as string,
   };
@@ -131,6 +161,8 @@ export async function createWorkflow(userId: string, input: WorkflowInput) {
       target_account_ids: targetIds,
       settings: { ...(input.settings ?? {}), source_id: input.sourceId ?? null },
       schedule_settings: input.schedule ?? {},
+      // A workflow with no interval is never scheduled, so it can never auto-start.
+      next_run_at: input.schedule ? computeNextRun(input.schedule) : null,
     })
     .select("*")
     .single();
@@ -200,7 +232,10 @@ export async function updateWorkflow(workflowId: string, userId: string, input: 
   if (input.sourceId !== undefined) {
     patch.settings = { ...(patch.settings ?? workflow.settings ?? {}), source_id: input.sourceId };
   }
-  if (input.schedule !== undefined) patch.schedule_settings = input.schedule ?? {};
+  if (input.schedule !== undefined) {
+    patch.schedule_settings = input.schedule ?? {};
+    patch.next_run_at = input.schedule ? computeNextRun(input.schedule) : null;
+  }
 
   if (!Object.keys(patch).length) throw badRequest("Nothing to update");
 
@@ -264,6 +299,15 @@ export async function startRun(workflowId: string, userId: string) {
     await supabaseAdmin.from("ac_workflow_runs")
       .update({ job_id: job.id, checkpoint: "SOURCE_READY" })
       .eq("id", run.id);
+
+    // Push the next due time forward now, in the same breath as starting the run. If this waited
+    // for completion, a failing workflow would be re-claimed on every tick and burn AI spend.
+    const schedule = (workflow.schedule_settings ?? {}) as Record<string, unknown>;
+    if (Object.keys(schedule).length) {
+      await supabaseAdmin.from("ac_automation_workflows")
+        .update({ next_run_at: computeNextRun(schedule) })
+        .eq("id", workflowId);
+    }
     await notify({
       userId,
       kind: "info",
@@ -320,4 +364,142 @@ export async function cancelRun(runId: string, userId: string) {
 /** Pause/resume flips the workflow's enabled flag; runs already started are unaffected. */
 export async function setEnabled(workflowId: string, userId: string, enabled: boolean) {
   return updateWorkflow(workflowId, userId, { enabled });
+}
+
+
+/**
+ * Scheduler: start every workflow that is due.
+ *
+ * This is what makes `schedule_settings` mean something. Previously the columns were stored and
+ * displayed but no component ever turned a due workflow into a run — a stored schedule is not a
+ * scheduler.
+ *
+ * Safety properties, in order of importance:
+ *  1. Only `enabled` workflows with a non-null `next_run_at` are eligible. No schedule ⇒ never
+ *     auto-started, so the default configuration cannot spend a user's money unattended.
+ *  2. The claim is a compare-and-set on `next_run_at` (the same instant we read). Two ticks, or two
+ *     API instances, cannot both win the same workflow — the loser updates zero rows.
+ *  3. `maxPerDay` is enforced against completed runs in the last 24h.
+ *  4. `startRun` keeps its own one-run-at-a-time guard, so a manual run in flight also blocks the
+ *     scheduler rather than stacking a second paid run.
+ *
+ * Returns ids it started plus, for observability, ids it skipped and why.
+ */
+export async function runDueWorkflows(params: { limit?: number } = {}): Promise<{
+  started: string[]; skipped: Array<{ id: string; reason: string }>; due: number;
+}> {
+  const limit = Math.min(params.limit ?? 5, 20);
+  const nowIso = new Date().toISOString();
+  const started: string[] = [];
+  const skipped: Array<{ id: string; reason: string }> = [];
+
+  const { data: due, error } = await supabaseAdmin
+    .from("ac_automation_workflows")
+    .select("id, user_id, name, enabled, next_run_at, schedule_settings, target_account_ids, auto_approve, auto_publish")
+    .eq("enabled", true)
+    .not("next_run_at", "is", null)
+    .lte("next_run_at", nowIso)
+    .order("next_run_at", { ascending: true })
+    .limit(limit * 3);
+  if (error) throw serverError(error.message);
+
+  for (const wf of due ?? []) {
+    if (started.length >= limit) break;
+
+    // Claim: only the caller whose update still matches the next_run_at it read may proceed.
+    const { data: claimed } = await supabaseAdmin
+      .from("ac_automation_workflows")
+      .update({ next_run_at: computeNextRun((wf.schedule_settings ?? {}) as Record<string, unknown>) })
+      .eq("id", wf.id)
+      .eq("enabled", true)
+      .eq("next_run_at", wf.next_run_at)
+      .select("id");
+    if (!claimed?.length) {
+      skipped.push({ id: wf.id, reason: "claimed_by_another_scheduler" });
+      continue;
+    }
+
+    const maxPerDay = Number((wf.schedule_settings as Record<string, unknown> | null)?.maxPerDay ?? 0);
+    if (maxPerDay > 0) {
+      const since = new Date(Date.now() - 86_400_000).toISOString();
+      const { count } = await supabaseAdmin
+        .from("ac_workflow_runs").select("id", { count: "exact", head: true })
+        .eq("workflow_id", wf.id).gte("started_at", since);
+      if ((count ?? 0) >= maxPerDay) {
+        skipped.push({ id: wf.id, reason: "max_per_day" });
+        continue;
+      }
+    }
+
+    try {
+      const run = await startRun(wf.id, wf.user_id as string);
+      started.push(run.run_id);
+    } catch (e) {
+      // A paused workflow, a busy one or a missing source must not stop the whole tick.
+      skipped.push({ id: wf.id, reason: e instanceof Error ? e.message : String(e) });
+      logger.warn({ workflowId: wf.id, err: e instanceof Error ? e.message : e }, "scheduled run skipped");
+    }
+  }
+
+  return { started, skipped, due: (due ?? []).length };
+}
+
+/**
+ * Hand a finished run's clips to the publishing queue.
+ *
+ * The consent modes only mean something if this exists: `auto_approve`/`auto_publish` were stored
+ * but a completed run never created publishing jobs, so an "automatic" automation stopped after
+ * rendering. This reuses `createPublishingJobs`, so the publish path, duplicate guards, approvals
+ * and the state machine are identical to the manual flow — there is no second way to publish.
+ *
+ * Returns what was queued, or a `reason` when nothing was (which is the honest answer for a run
+ * with no target accounts or a clip that failed its quality gate).
+ */
+export async function handOffRunToPublishing(runId: string): Promise<{
+  queued: number; reason?: string; jobIds?: string[];
+}> {
+  const { data: run, error } = await supabaseAdmin
+    .from("ac_workflow_runs").select("id, status, workflow_id, project_id").eq("id", runId).maybeSingle();
+  if (error) throw serverError(error.message);
+  if (!run) throw notFound("Run not found");
+  if (run.status !== "completed" && run.status !== "running") {
+    return { queued: 0, reason: `run is ${run.status}` };
+  }
+
+  const { data: wf } = await supabaseAdmin
+    .from("ac_automation_workflows")
+    .select("id, user_id, auto_approve, auto_publish, target_account_ids")
+    .eq("id", run.workflow_id).maybeSingle();
+  if (!wf) return { queued: 0, reason: "workflow deleted" };
+  if (!wf.auto_approve) return { queued: 0, reason: "workflow requires manual approval" };
+
+  const targets = (wf.target_account_ids as string[] | null) ?? [];
+  if (!targets.length) return { queued: 0, reason: "no target accounts" };
+
+  // Only clips that actually rendered. A clip that failed validation must never reach publishing.
+  const { data: clips } = await supabaseAdmin
+    .from("ac_clips").select("id, status, object_key")
+    .eq("project_id", run.project_id).eq("status", "completed").not("object_key", "is", null)
+    .order("score", { ascending: false }).limit(10);
+  if (!clips?.length) return { queued: 0, reason: "no rendered clips" };
+
+  // `when: "now"` still lands in pending_approval unless auto_publish is set, because
+  // createPublishingJobs creates pending_approval jobs and approves them separately.
+  const jobs = await createPublishingJobs({
+    userId: wf.user_id as string,
+    clipIds: clips.map((c) => c.id as string),
+    socialAccountIds: targets,
+    when: "now",
+  });
+
+  const ids = jobs.map((j) => String(j.id));
+  if (wf.auto_publish) {
+    // Consent for unattended publishing was recorded on the workflow; approving here is the
+    // execution of that consent, not a new one.
+    const { approveJob } = await import("./publishingService.js");
+    for (const id of ids) {
+      await approveJob(id, wf.user_id as string);
+    }
+  }
+  return { queued: ids.length, jobIds: ids };
 }

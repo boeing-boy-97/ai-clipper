@@ -1,0 +1,52 @@
+/**
+ * Internal endpoints must be reachable only with the configured worker token.
+ *
+ * This exists because a draft of the automation hand-off compared the request header to *itself*
+ * (`token !== req.headers["x-worker-token"]`), which is always false and left an endpoint that can
+ * create publishing jobs for any tenant open to the public. The bug was caught by hand; this test
+ * makes sure the shape of the check cannot regress silently, by asserting the real behaviour of the
+ * built server rather than the source text.
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const BASE = process.env.API_URL ?? "http://localhost:8080";
+/**
+ * Only the *negative* cases run unconditionally: they are the security-critical ones and need no
+ * secret. The positive case skips when the token is not supplied rather than guessing a default,
+ * because guessing is how a test passes in CI while the deployed check is wrong.
+ */
+const TOKEN = process.env.WORKER_TOKEN;
+
+test("automation tick rejects a caller with no worker token", async () => {
+  const res = await fetch(`${BASE}/api/v1/automation/tick`, { method: "POST" });
+  assert.equal(res.status, 403);
+});
+
+test("automation tick rejects a wrong worker token", async () => {
+  const res = await fetch(`${BASE}/api/v1/automation/tick`, {
+    method: "POST",
+    headers: { "x-worker-token": "definitely-not-the-configured-token" },
+  });
+  assert.equal(res.status, 403);
+});
+
+test("automation tick accepts the configured worker token", { skip: TOKEN ? false : "WORKER_TOKEN not set" }, async () => {
+  const res = await fetch(`${BASE}/api/v1/automation/tick`, {
+    method: "POST",
+    headers: { "x-worker-token": TOKEN, "content-type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.ok(Array.isArray(body.data.started), "tick must report what it started");
+});
+
+test("run hand-off is not reachable without the worker token", async () => {
+  // A user session must not be able to make another tenant's run publish.
+  const res = await fetch(
+    `${BASE}/api/v1/automation/runs/00000000-0000-0000-0000-000000000000/handoff`,
+    { method: "POST" },
+  );
+  assert.equal(res.status, 403, "hand-off must fail closed without the worker token");
+});
