@@ -7,9 +7,17 @@ proves, so a green run means something specific rather than "the process exited 
 
 | Suite | Command | Requires | Current result |
 |---|---|---|---|
-| Backend unit | `cd backend && npm test` | nothing (builds first) | **13 passed** (12 run; 1 needs `WORKER_TOKEN`) |
-| Backend internal-auth | `API_URL=… WORKER_TOKEN=… node --test backend/test/internal-auth.test.mjs` | running API | **4 passed** |
-| Worker unit | `cd worker && python3 -m pytest tests -q` | nothing | **43 passed** |
+| Backend (all) | `cd backend && npm test` | `backend/.env` + API on :8080 | **36 passed** |
+| ├ service-token rotation/scopes/expiry | `backend/test/service-auth.test.mjs` | running API + Supabase | **10 passed** |
+| ├ shared rate limiting | `backend/test/rate-limit-shared.test.mjs` | Supabase (starts 2 API processes) | **3 passed** |
+| ├ storage cleanup + retention | `backend/test/storage-cleanup.test.mjs` | Supabase + a writable bucket + API | **4 passed** |
+| ├ publishing failure recovery | `backend/test/failure-recovery.test.mjs` | Supabase | **6 passed** |
+| ├ internal-auth | `backend/test/internal-auth.test.mjs` | running API + `WORKER_TOKEN` | **4 passed** |
+| └ unit (metadata, state machine, backoff) | `backend/test/services.test.mjs` | nothing | **9 passed** |
+| Worker (all) | `cd worker && python3 -m pytest tests -q` | FFmpeg for the rendering suite | **57 passed** |
+| ├ real rendering | `worker/tests/test_rendering_real.py` | FFmpeg + FFprobe | **8 passed** (8 **skipped** without them) |
+| ├ crash recovery | `worker/tests/test_crash_recovery.py` | Supabase | **6 passed** |
+| └ units + checkpoints + retry/fencing | remaining files | nothing | **43 passed** |
 | Publisher unit | `cd publisher && python3 -m pytest tests -q` | nothing | **15 passed** |
 | API smoke | `set -a; . backend/.env; set +a; bash scripts/smoke-test.sh` | live Supabase + API on :8080 | **57 passed** |
 | Integration smoke | `bash scripts/smoke-test-integrations.sh` | same | **29 passed** |
@@ -17,7 +25,18 @@ proves, so a green run means something specific rather than "the process exited 
 | Browser pass | Playwright, 13 routes × 2 roles | web app on :5173 | 0 failed requests, 0 JS errors |
 | Dependency audit | `npm audit --omit=dev` (backend, frontend) | network | **0 vulnerabilities** |
 
-Total: **193 automated checks**, 0 failures.
+Total: **220 automated checks**, 0 failures.
+
+### Credential-gated verification harnesses (not counted above)
+
+These execute real provider/platform calls and cannot pass without credentials. Both exit **2** when a
+credential is missing, so "skipped" is never mistaken for "passed".
+
+| Harness | Command | Needs | Result here |
+|---|---|---|---|
+| AI pipeline end to end | `cd worker && python scripts/verify_ai_pipeline.py --input sample.mp4` | `GROQ_API_KEY`/`OPENAI_API_KEY`, `GEMINI_API_KEY` | **exit 2** — 4 stages skipped, 3 stages passed (audio extraction, duration probe, heuristic fallback) |
+| Real upload | `YT_ACCESS_TOKEN=… node scripts/verify-publishing.mjs --platform youtube --video clip.mp4` | authorized YouTube channel | **exit 2** — credential missing |
+| Real upload | `IG_ACCESS_TOKEN=… IG_USER_ID=… node scripts/verify-publishing.mjs --platform instagram --video-url https://…` | authorized IG business account | **exit 2** — credential missing |
 
 ## What each suite proves
 
@@ -101,8 +120,9 @@ The suites create their own users and fixtures and delete them afterwards. They 
 
 | Gap | Reason | Consequence |
 |---|---|---|
-| Real FFmpeg render | No ffmpeg in this sandbox and no root to install it | Render *logic* is unit-tested; a real render is unverified here. Must be run on the worker image. |
-| Live YouTube / Instagram upload | Needs a real channel plus platform app review | Adapter boundaries and the state machine are tested; an actual upload is unverified. |
+| ~~Real FFmpeg render~~ | **Closed.** Static FFmpeg 7.0.2 was installed and `render_clip` was run for all three aspect ratios; output dimensions, duration, SRT and burned-in captions were asserted. | `worker/tests/test_rendering_real.py` — 8 passed. |
+| Real transcription / AI analysis | No Groq/OpenAI/Gemini key available here | Provider integration is unverified in this environment. Harness: `worker/scripts/verify_ai_pipeline.py` (exit 2). |
+| Live YouTube / Instagram upload | Needs an authorized channel/account plus platform app review | Adapter boundaries, the state machine, lease fencing and expired-lease parking are all tested against the live database. An actual upload is unverified here. Harness: `scripts/verify-publishing.mjs` (exit 2). |
 | TikTok publishing | Not implemented | No test claims otherwise. |
 | Payment/invoice flows | Not implemented | Usage tracking is tested; billing is documented as absent. |
 

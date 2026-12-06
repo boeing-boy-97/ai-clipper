@@ -121,7 +121,76 @@ brew install ffmpeg
 sudo apt-get install -y ffmpeg fonts-dejavu-core
 ```
 
-## Retention / cleanup (add before public launch)
-Add a scheduled job that deletes `ac_jobs` older than N days plus their storage prefixes
-(`users/<uid>/projects/<pid>/…`), and originals after the customer's retention window.
-Keep transcripts/clip rows if you want usage analytics.
+## Retention / cleanup
+
+Both paths are implemented in `backend/src/services/storageCleanupService.ts` and exposed on the owner
+API. They no longer need to be written.
+
+**Deleting a project** is automatic and two-phase: storage keys are collected before the cascade
+delete, rows are deleted, then objects are removed and prefix-checked against `users/<uid>/`. Nothing
+to schedule.
+
+**Orphans** — objects with no row, produced by a delete interrupted between the two phases:
+
+```bash
+# report only
+curl -H "Authorization: Bearer $OWNER_JWT" \
+  "$API/api/v1/admin/storage/orphans?user_id=$USER_ID"
+# delete them
+curl -X DELETE -H "Authorization: Bearer $OWNER_JWT" \
+  "$API/api/v1/admin/storage/orphans?user_id=$USER_ID&purge=true"
+```
+
+**Retention** — always preview first, then apply:
+
+```bash
+# preview: returns the exact keys that would be removed, deletes nothing
+curl -X POST -H "Authorization: Bearer $OWNER_JWT" -H 'content-type: application/json' \
+  "$API/api/v1/admin/storage/retention" \
+  -d '{"original_days":90,"transcript_days":365,"apply":false}'
+
+# apply the same plan
+curl -X POST -H "Authorization: Bearer $OWNER_JWT" -H 'content-type: application/json' \
+  "$API/api/v1/admin/storage/retention" \
+  -d '{"original_days":90,"transcript_days":365,"apply":true}'
+```
+
+Aged originals are deleted from storage and their `object_key` cleared; aged transcripts lose both the
+file and the row, because a transcript row without its file fails to load forever. Schedule the preview
+weekly and treat the apply as a deliberate, logged operation — it is irreversible and appears in the
+audit log as `storage.retention_applied`.
+
+Caveat: prefix listing (and therefore orphan detection) is Supabase-only. On the `r2` driver
+`listPrefix()` throws rather than returning an empty list, so a sweep cannot silently report success
+while finding nothing.
+
+## Rotating the worker token
+
+Run this on any credential change, and immediately if a token may have leaked. Full procedure and
+rationale: [`README.md#rotating-the-worker-token`](../README.md#operations).
+
+```bash
+# per-caller identity, instant revocation
+node scripts/rotate-worker-token.mjs issue --name publisher-prod --scopes publishing:tick --days 90
+node scripts/rotate-worker-token.mjs list
+node scripts/rotate-worker-token.mjs revoke --name publisher-prod-old
+node scripts/rotate-worker-token.mjs prune-expired
+
+# or, no database involved: overlap window via the env pair
+#   1. set WORKER_TOKEN_NEXT on the API, restart the API   (old + new both valid)
+#   2. roll the workers to send the new value
+#   3. promote WORKER_TOKEN = new, clear WORKER_TOKEN_NEXT, restart
+```
+
+## Rate limiting in production
+
+Limits are shared across replicas through `ac_consume_rate_limit()` in Postgres. Confirm it after a
+deploy:
+
+```bash
+curl -s https://<api>/health | python3 -m json.tool
+# "rate_limit": "postgres"   <- correct, one budget for all replicas
+# "rate_limit": "process"    <- this instance is counting alone; check the RPC and DB grants
+```
+
+`RATE_LIMIT_STORE=process` exists only to force the per-instance fallback deliberately.

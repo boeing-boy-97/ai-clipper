@@ -6,6 +6,7 @@ import { env } from "./config/env.js";
 import { logger } from "./utils/logger.js";
 import { authenticate } from "./middleware/authenticate.js";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
+import { rateLimitStore } from "./middleware/rateLimit.js";
 import { youtubeRoutes } from "./routes/youtube.routes.js";
 import { projectRoutes } from "./routes/project.routes.js";
 import { sourceRoutes } from "./routes/source.routes.js";
@@ -14,7 +15,7 @@ import { clipRoutes } from "./routes/clip.routes.js";
 import { usageRoutes } from "./routes/usage.routes.js";
 import { integrationRoutes } from "./routes/integration.routes.js";
 import { socialRoutes, socialCallbackRoutes } from "./routes/social.routes.js";
-import { publishingRoutes } from "./routes/publishing.routes.js";
+import { publishingInternalRoutes, publishingRoutes } from "./routes/publishing.routes.js";
 import { notificationRoutes } from "./routes/notification.routes.js";
 import { analyticsRoutes } from "./routes/analytics.routes.js";
 import { settingsRoutes } from "./routes/settings.routes.js";
@@ -45,7 +46,16 @@ export function buildApp() {
   app.use(pinoHttp({ logger, autoLogging: { ignore: (r) => r.url === "/health" } }));
 
   app.get("/health", (_req, res) =>
-    res.json({ status: "ok", service: "ai-clipper-api", storage: env.storageDriver, youtube_download: env.youtubeDownloadEnabled, time: new Date().toISOString() }),
+    res.json({
+      status: "ok",
+      service: "ai-clipper-api",
+      storage: env.storageDriver,
+      youtube_download: env.youtubeDownloadEnabled,
+      // Which store is enforcing rate limits. `postgres` means every replica shares one budget;
+      // `process` means this instance is counting alone, which is a deployment warning, not an error.
+      rate_limit: rateLimitStore(),
+      time: new Date().toISOString(),
+    }),
   );
 
   const api = express.Router();
@@ -58,6 +68,9 @@ export function buildApp() {
   api.use("/usage", authenticate, usageRoutes);
   api.use("/social", authenticate, socialRoutes);
   api.use("/integrations", authenticate, integrationRoutes);
+  // Internal publishing surface (service token, no user session) — registered before the
+  // authenticated router so /tick wins and everything else falls through to it.
+  api.use("/publishing", publishingInternalRoutes);
   api.use("/publishing", authenticate, publishingRoutes);
   api.use("/notifications", authenticate, notificationRoutes);
   api.use("/analytics", authenticate, analyticsRoutes);

@@ -36,6 +36,12 @@ def _run(cmd: list[str], timeout: int = 120) -> str:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired as exc:
         raise MediaError(f"Command timed out: {cmd[0]}") from exc
+    except FileNotFoundError as exc:
+        # A missing binary is a deployment error, not a media error. Without this the pipeline
+        # recorded `internal_error`, which is retried three times and then blamed on the video.
+        raise MediaError(
+            f"{cmd[0]} is not installed or not on PATH. Set FFMPEG_BIN/FFPROBE_BIN or install it."
+        ) from exc
     if out.returncode != 0:
         raise MediaError((out.stderr or out.stdout or "ffprobe failed")[-800:])
     return out.stdout

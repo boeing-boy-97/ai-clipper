@@ -106,7 +106,7 @@ check "cancel works from queued" "$(curl -s -X POST "${UA[@]}" "$API/api/v1/publ
 check "retry allowed on cancelled/failed only by state rules" "$(curl -s -X POST "${UA[@]}" "$API/api/v1/publishing/jobs/$JID/retry" -o /dev/null -w '%{http_code}')" "200"
 
 echo "▶ Scheduler safety"
-check "worker tick rejects a missing worker token" "$(curl -s -X POST "${UA[@]}" "$API/api/v1/publishing/tick" -d '{}' | jqf "['error']['code']")" "forbidden"
+check "worker tick rejects a missing worker token" "$(curl -s -X POST "${UA[@]}" "$API/api/v1/publishing/tick" -d '{}' | jqf "['error']['code']")" "unauthorized"
 
 echo "▶ Analytics + notifications are scoped to the caller"
 check "analytics overview responds" "$(curl -s "${UA[@]}" "$API/api/v1/analytics/overview" | jqf "['data']['clips_generated']")" "1"

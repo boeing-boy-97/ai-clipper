@@ -4,8 +4,7 @@ import {
   cancelRun, createWorkflow, deleteWorkflow, getRun, getWorkflow, handOffRunToPublishing,
   listWorkflows, runDueWorkflows, setEnabled, startRun, updateWorkflow,
 } from "../services/automationService.js";
-import { env } from "../config/env.js";
-import { forbidden } from "../utils/errors.js";
+import { serviceAuth, serviceRateLimit, requireScope } from "../middleware/serviceAuth.js";
 import { audit } from "../utils/audit.js";
 import { rateLimit } from "../middleware/rateLimit.js";
 
@@ -132,7 +131,7 @@ automationRoutes.post("/:id/cancel", async (req, res, next) => {
     const { run_id } = z.object({ run_id: z.string().uuid() }).parse(req.body ?? {});
     const result = await cancelRun(run_id, req.user!.id);
     await audit(req, "automation.run.cancelled", { type: "automation", id: req.params.id }, { run_id });
-    res.json({ success: true, data: result });
+    res.json({ success: true, data: { ...result, principal: req.service?.name } });
   } catch (e) { next(e); }
 });
 
@@ -156,24 +155,29 @@ automationRoutes.get("/runs/:runId", async (req, res, next) => {
 export const automationInternalRoutes = Router();
 
 /** Start every workflow that is due. Safe to call as often as you like — claims are compare-and-set. */
-automationInternalRoutes.post("/tick", async (req, res, next) => {
+automationInternalRoutes.post(
+  "/tick",
+  serviceAuth,
+  serviceRateLimit({ windowMs: 60_000, max: 120 }),
+  requireScope("automation:tick"),
+  async (req, res, next) => {
   try {
-    const token = req.headers["x-worker-token"];
-    if (!env.workerToken || token !== env.workerToken) throw forbidden("Worker token required");
     const limit = Number(req.body?.limit ?? 5);
     const result = await runDueWorkflows({ limit: Number.isFinite(limit) ? limit : 5 });
-    res.json({ success: true, data: result });
+    res.json({ success: true, data: { ...result, principal: req.service?.name } });
   } catch (e) { next(e); }
 });
 
+
+
 /** Apply a workflow's consent mode once its run's clips exist. */
-automationInternalRoutes.post("/runs/:runId/handoff", async (req, res, next) => {
+automationInternalRoutes.post(
+  "/runs/:runId/handoff",
+  serviceAuth,
+  serviceRateLimit({ windowMs: 60_000, max: 300 }),
+  requireScope("automation:handoff"),
+  async (req, res, next) => {
   try {
-    // Compare against the *configured* secret. An earlier draft compared the header to itself,
-    // which is always false and left this endpoint open to anyone — the regression test in
-    // test/services.test.mjs now guards the shape of this check.
-    const token = req.headers["x-worker-token"];
-    if (!env.workerToken || token !== env.workerToken) throw forbidden("Worker token required");
     const result = await handOffRunToPublishing(req.params.runId);
     await audit(req, "automation.run.handoff", { type: "automation_run", id: req.params.runId },
       { queued: result.queued, reason: result.reason });

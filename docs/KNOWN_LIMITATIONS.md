@@ -24,7 +24,7 @@ what does not work, what that costs the user, and how to close it.
 | `WORKER_TOKEN` is a single static secret | No rotation, no per-caller identity, no replay protection. It gates endpoints that act across tenants. Rotate by changing the env var in both services. |
 | Source import from YouTube is opt-in | `YOUTUBE_DOWNLOAD_ENABLED=true` and a per-project rights attestation. Off by default, because a YouTube URL is not permission to download the media. |
 | Google Drive import | Not implemented. It would need a Drive OAuth grant the current YouTube scope does not provide. The endpoint is absent rather than stubbed. |
-| Deleting a project does not delete storage objects | Database rows cascade; media objects are left for the retention job. Without that job running, storage grows. |
+| ~~Deleting a project does not delete storage objects~~ | **Fixed.** Deletion is two-phase: keys are collected before the cascade, objects are removed after, every delete is prefix-checked against the owner, and an orphan sweep plus a preview-first retention endpoint cover the rest. Verified in `backend/test/storage-cleanup.test.mjs`. |
 | Demo mode | A production build with no Supabase config shows a configuration error. `VITE_ALLOW_DEMO=true` opts into a `localStorage` simulation, which is labelled in the UI. It is a demo, not a product. |
 
 ## Not implemented
@@ -56,3 +56,24 @@ what does not work, what that costs the user, and how to close it.
 
 Until those five have been run against real infrastructure, the honest summary is: **the local and
 database-verified surface is complete and tested; live provider execution is not.**
+
+## Updated 2026-12-06
+
+| Item | Status |
+|---|---|
+| Worker token rotation | **Done.** Named hashed tokens with scopes, expiry and instant revocation; `WORKER_TOKEN`/`WORKER_TOKEN_NEXT` overlap window; CLI in `scripts/rotate-worker-token.mjs`. 10 tests. |
+| Distributed rate limiting | **Done.** Postgres-backed shared limiter (`ac_consume_rate_limit`), proven with two OS processes sharing one budget. Falls back to per-instance counting and logs it. |
+| Real FFmpeg rendering | **Done.** All three aspect ratios rendered, captions visually confirmed, SRT and thumbnails produced. 8 tests. |
+| Real AI transcription/analysis | **Implemented, unverified here** — no provider key. Run `worker/scripts/verify_ai_pipeline.py`; it exits 2 without credentials. |
+| Real YouTube/Instagram upload | **Implemented, unverified here** — no authorized account. Run `scripts/verify-publishing.mjs`; it exits 2 without credentials. |
+| Storage cleanup | **Done and verified** against the live bucket, including cross-tenant prefix refusal and preview-vs-apply for retention. |
+| Failure recovery | **Done and verified.** Real `SIGKILL`ed worker requeued without consuming an attempt; expired publish lease parks in `needs_attention` instead of risking a duplicate post; lease fencing and terminal states asserted. |
+
+### Still open (and honestly small)
+
+| Limitation | Consequence |
+|---|---|
+| `listPrefix()` is not implemented for R2 | Orphan sweeps and the prefix part of project deletion are Supabase-only. Key-based deletion still works on R2. It throws rather than returning `[]` so this cannot fail silently. |
+| Heartbeats are written between stages, not during them | A single render longer than 20 minutes can be requeued while it is still running. Idempotent clip writes stop that from duplicating output, but a mid-render heartbeat is the real fix. |
+| No email delivery | Notifications are in-app only. |
+| Metrics lag and rate limits | Analytics reflects the last successful platform pull; a metrics failure never fails a publish. |

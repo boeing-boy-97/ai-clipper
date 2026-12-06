@@ -10,6 +10,7 @@ import { syncRecentlyPublishedMetrics } from "../services/metricsService.js";
 import { runPublisherTick } from "../services/publisherService.js";
 import { audit } from "../utils/audit.js";
 import { rateLimit } from "../middleware/rateLimit.js";
+import { serviceAuth, serviceRateLimit, requireScope } from "../middleware/serviceAuth.js";
 import { supabaseAdmin } from "../config/supabase.js";
 import { forbidden, notFound, serverError } from "../utils/errors.js";
 import { suggestMetadata } from "../services/metadataService.js";
@@ -151,35 +152,6 @@ publishingRoutes.patch("/jobs/:id/schedule", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-/**
- * Internal tick, called by the publisher worker (or a Railway cron) with the shared
- * worker token. Normal users cannot trigger publishing out of band.
- *
- * The tick also refreshes platform metrics for recently published posts, so analytics
- * stay current without a separate cron entry point. Metrics failures never fail the tick:
- * publishing must keep working even when a platform's metrics API is unavailable.
- */
-publishingRoutes.post("/tick", async (req, res, next) => {
-  try {
-    const token = req.headers["x-worker-token"];
-    const expected = env.workerToken;
-    if (!expected || token !== expected) throw forbidden("Worker token required");
-    const workerId = String(req.body?.worker_id ?? "api-tick");
-    const result = await runPublisherTick(workerId);
-
-    const metrics = Boolean(req.body?.metrics ?? true);
-    let metricsResult: Awaited<ReturnType<typeof syncRecentlyPublishedMetrics>> | null = null;
-    if (metrics) {
-      try {
-        metricsResult = await syncRecentlyPublishedMetrics();
-      } catch (e) {
-        logger.warn({ err: e instanceof Error ? e.message : e }, "scheduled metrics sync failed");
-      }
-    }
-    res.json({ success: true, data: { ...result, metrics: metricsResult } });
-  } catch (e) { next(e); }
-});
-
 /** Calendar feed: everything scheduled or published in a window. */
 publishingRoutes.get("/calendar", async (req, res, next) => {
   try {
@@ -196,3 +168,48 @@ publishingRoutes.get("/calendar", async (req, res, next) => {
     res.json({ success: true, data: data ?? [] });
   } catch (e) { next(e); }
 });
+
+/**
+ * Internal publishing surface.
+ *
+ * Mounted *outside* `authenticate` in app.ts, because the caller is the publisher container or a
+ * cron holding a service token and no user session. It previously lived on the authenticated router,
+ * which meant every internal call was rejected by the user-auth middleware before the token check
+ * ever ran — the endpoint was simultaneously unusable by its intended caller and gated as if a
+ * browser would use it.
+ */
+export const publishingInternalRoutes = Router();
+
+/**
+ * Internal tick, called by the publisher worker (or a Railway cron) with the shared
+ * worker token. Normal users cannot trigger publishing out of band.
+ *
+ * The tick also refreshes platform metrics for recently published posts, so analytics
+ * stay current without a separate cron entry point. Metrics failures never fail the tick:
+ * publishing must keep working even when a platform's metrics API is unavailable.
+ */
+publishingInternalRoutes.post(
+  "/tick",
+  serviceAuth,
+  serviceRateLimit({ windowMs: 60_000, max: 120 }),
+  requireScope("publishing:tick"),
+  async (req, res, next) => {
+  try {
+    // The principal name identifies *which* caller ran the tick, so attempt records and logs can
+    // distinguish the publisher container from a cron.
+    const workerId = String(req.body?.worker_id ?? `tick:${req.service?.name ?? "unknown"}`);
+    const result = await runPublisherTick(workerId);
+
+    const metrics = Boolean(req.body?.metrics ?? true);
+    let metricsResult: Awaited<ReturnType<typeof syncRecentlyPublishedMetrics>> | null = null;
+    if (metrics) {
+      try {
+        metricsResult = await syncRecentlyPublishedMetrics();
+      } catch (e) {
+        logger.warn({ err: e instanceof Error ? e.message : e }, "scheduled metrics sync failed");
+      }
+    }
+    res.json({ success: true, data: { ...result, metrics: metricsResult, principal: req.service?.name } });
+  } catch (e) { next(e); }
+});
+

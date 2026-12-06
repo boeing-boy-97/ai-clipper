@@ -1,6 +1,8 @@
 import { supabaseAdmin } from "../config/supabase.js";
 import { notFound, forbidden, serverError } from "../utils/errors.js";
 import { DEFAULT_SETTINGS, type ClipSettings } from "../types/index.js";
+import { collectProjectKeys, deleteObjectsForKeys } from "./storageCleanupService.js";
+import { logger } from "../utils/logger.js";
 
 export async function assertProjectOwner(projectId: string, userId: string) {
   const { data, error } = await supabaseAdmin
@@ -60,7 +62,34 @@ export async function getProjectDetail(projectId: string, userId: string) {
 
 export async function deleteProject(projectId: string, userId: string) {
   await assertProjectOwner(projectId, userId);
-  // DB cascades remove rows; media objects are removed by the retention job / worker.
+
+  /**
+   * Two-phase delete: collect storage keys first, then delete rows, then delete objects.
+   *
+   * Order matters and is not interchangeable. Rows cascade, and when they do the `object_key` values
+   * that pointed at the bucket vanish with them, leaving objects nothing can ever find again. So the
+   * keys are read before the delete. Objects are removed *after* the rows so that a crash in between
+   * leaves recoverable bytes rather than rows whose media is already gone; `findOrphansForUser()`
+   * sweeps that case.
+   *
+   * A failure to collect keys must not block the delete — a user asking to delete their project has
+   * to be able to delete it — but it is logged, because it means this delete may leak objects.
+   */
+  let keys: string[] = [];
+  try {
+    keys = await collectProjectKeys(projectId, userId);
+  } catch (e) {
+    logger.warn({ projectId, err: e instanceof Error ? e.message : String(e) }, "could not collect storage keys before delete");
+  }
+
   const { error } = await supabaseAdmin.from("ac_projects").delete().eq("id", projectId).eq("user_id", userId);
   if (error) throw serverError(error.message);
+
+  if (keys.length) {
+    const result = await deleteObjectsForKeys(keys, userId).catch((e) => {
+      logger.warn({ projectId, err: e instanceof Error ? e.message : String(e) }, "storage delete failed after project delete");
+      return { deleted: 0, failed: keys, rejected: [] as string[] };
+    });
+    logger.info({ projectId, keys: keys.length, deleted: result.deleted, failed: result.failed.length }, "project storage cleaned");
+  }
 }

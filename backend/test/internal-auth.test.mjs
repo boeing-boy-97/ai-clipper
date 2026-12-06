@@ -20,7 +20,9 @@ const TOKEN = process.env.WORKER_TOKEN;
 
 test("automation tick rejects a caller with no worker token", async () => {
   const res = await fetch(`${BASE}/api/v1/automation/tick`, { method: "POST" });
-  assert.equal(res.status, 403);
+  // 401 rather than 403: "no valid credential" is kept distinct from "valid credential, wrong scope"
+  // so an operator's report is actionable. See service-auth.test.mjs for the scope case.
+  assert.equal(res.status, 401);
 });
 
 test("automation tick rejects a wrong worker token", async () => {
@@ -28,7 +30,7 @@ test("automation tick rejects a wrong worker token", async () => {
     method: "POST",
     headers: { "x-worker-token": "definitely-not-the-configured-token" },
   });
-  assert.equal(res.status, 403);
+  assert.equal(res.status, 401);
 });
 
 test("automation tick accepts the configured worker token", { skip: TOKEN ? false : "WORKER_TOKEN not set" }, async () => {
@@ -48,5 +50,5 @@ test("run hand-off is not reachable without the worker token", async () => {
     `${BASE}/api/v1/automation/runs/00000000-0000-0000-0000-000000000000/handoff`,
     { method: "POST" },
   );
-  assert.equal(res.status, 403, "hand-off must fail closed without the worker token");
+  assert.equal(res.status, 401, "hand-off must fail closed without the worker token");
 });

@@ -6,6 +6,12 @@ import { audit } from "../utils/audit.js";
 import { badRequest, serverError } from "../utils/errors.js";
 import { notify } from "../services/notificationService.js";
 import { invalidateProfileCache } from "../middleware/authenticate.js";
+import {
+  applyRetention,
+  deleteObjectsForKeys,
+  findOrphansForUser,
+  retentionPlan,
+} from "../services/storageCleanupService.js";
 
 /**
  * Owner/admin surface for the owner control center.
@@ -230,6 +236,73 @@ adminRoutes.get("/health", async (_req, res, next) => {
         worker_seen: !!lastJob,
       },
     });
+  } catch (e) { next(e); }
+});
+
+/**
+ * Storage orphans for one user — objects the bucket holds that no row points at.
+ *
+ * Read-only by default. This exists because storage leaks are invisible: nothing in the product ever
+ * shows an object that has no row, so without an endpoint an operator has no way to even measure the
+ * problem, let alone decide to act on it.
+ *
+ * `?purge=true` deletes them, and is a separate opt-in for the same reason retention is: an orphan
+ * sweep is only safe once it has been *seen*. A user whose upload is mid-flight has bytes in the
+ * bucket with no row yet, which is why the sweep reports before it removes.
+ */
+adminRoutes.get("/storage/orphans", async (req, res, next) => {
+  try {
+    const userId = typeof req.query.user_id === "string" ? req.query.user_id : "";
+    if (!userId) throw badRequest("user_id is required");
+    const purge = req.query.purge === "true";
+
+    const orphans = await findOrphansForUser(userId);
+    if (!purge) {
+      return res.json({ success: true, data: { user_id: userId, orphan_count: orphans.length, orphans, purged: false } });
+    }
+    const result = await deleteObjectsForKeys(orphans.map((o) => o.key), userId);
+    await audit(req, "storage.orphans_purged", { type: "user", id: userId }, { deleted: result.deleted, failed: result.failed.length });
+    res.json({ success: true, data: { user_id: userId, orphan_count: orphans.length, purged: true, ...result } });
+  } catch (e) { next(e); }
+});
+
+/**
+ * Retention preview. **Never deletes.** Applying is a second call with `?apply=true` and an explicit
+ * window, so an accidental `GET` cannot destroy customer media — retention is the one operation here
+ * where a mistake cannot be undone by re-running the job.
+ */
+adminRoutes.post("/storage/retention", async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        original_days: z.number().int().min(1).max(3650).default(90),
+        transcript_days: z.number().int().min(1).max(3650).default(365),
+        apply: z.boolean().default(false),
+      })
+      .parse(req.body ?? {});
+
+    const plan = await retentionPlan({ originalDays: body.original_days, transcriptDays: body.transcript_days });
+    if (!body.apply) {
+      return res.json({
+        success: true,
+        data: {
+          applied: false,
+          original_cutoff: plan.originalCutoff,
+          transcript_cutoff: plan.transcriptCutoff,
+          originals: plan.originals.length,
+          transcripts: plan.transcripts.length,
+          sample: plan.originals.slice(0, 10),
+        },
+      });
+    }
+    const result = await applyRetention(plan);
+    await audit(
+      req,
+      "storage.retention_applied",
+      { type: "system", id: "retention" },
+      { original_days: body.original_days, transcript_days: body.transcript_days, ...result },
+    );
+    res.json({ success: true, data: { applied: true, ...result } });
   } catch (e) { next(e); }
 });
 
