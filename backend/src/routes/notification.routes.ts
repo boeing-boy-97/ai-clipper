@@ -9,7 +9,7 @@ notificationRoutes.get("/", async (req, res, next) => {
   try {
     const { data, error } = await supabaseAdmin
       .from("ac_notifications")
-      .select("*")
+      .select("id, kind, severity, title, body, link, read_at, created_at, job_id")
       .eq("user_id", req.user!.id)
       .eq("audience", "user")
       .order("created_at", { ascending: false })
@@ -25,6 +25,17 @@ notificationRoutes.patch("/:id/read", async (req, res, next) => {
     const id = z.string().uuid().parse(req.params.id);
     const { error } = await supabaseAdmin
       .from("ac_notifications").update({ read_at: new Date().toISOString() })
+      .eq("id", id).eq("user_id", req.user!.id);
+    if (error) throw serverError(error.message);
+    res.json({ success: true });
+  } catch (e) { next(e); }
+});
+
+notificationRoutes.patch("/:id/unread", async (req, res, next) => {
+  try {
+    const id = z.string().uuid().parse(req.params.id);
+    const { error } = await supabaseAdmin
+      .from("ac_notifications").update({ read_at: null })
       .eq("id", id).eq("user_id", req.user!.id);
     if (error) throw serverError(error.message);
     res.json({ success: true });

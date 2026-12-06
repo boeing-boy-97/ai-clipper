@@ -15,6 +15,7 @@ from app.ingestion.youtube_importer import ImportError_, download_youtube
 from app.media.audio_extractor import extract_audio
 from app.media.probe import MediaError, probe
 from app.media.thumbnail import make_thumbnail
+from app.notifications.notifier import job_completed, job_failed, job_retrying
 from app.pipeline.state_manager import StageCancelled, StateManager
 from app.rendering.output_validator import validate_output
 from app.rendering.renderer import render_clip
@@ -31,7 +32,37 @@ DEFAULT_SETTINGS = {
     "clip_count": 5, "min_duration": 30, "max_duration": 60, "aspect_ratio": "9:16",
     "captions": True, "caption_style": "bold_keyword", "language": "auto",
     "content_type": "podcast", "keywords": [],
+    # caption styling + framing (all clamped in render_options)
+    "caption_font": None, "caption_size": None, "caption_color": None,
+    "caption_background": False, "keyword_highlight_color": None,
+    "caption_position": "bottom", "crop_bias": 0.5,
 }
+
+SAFE_POSITIONS = {"bottom", "middle", "top"}
+
+
+def render_options(settings: dict) -> dict:
+    """Validate every visual option once, here, so the renderer can trust its inputs."""
+    size = settings.get("caption_size")
+    try:
+        size = int(size) if size is not None else None
+    except (TypeError, ValueError):
+        size = None
+    if size is not None:
+        size = max(28, min(120, size))
+    try:
+        bias = float(settings.get("crop_bias", 0.5))
+    except (TypeError, ValueError):
+        bias = 0.5
+    return {
+        "font": settings.get("caption_font"),
+        "font_size": size,
+        "text_color": settings.get("caption_color"),
+        "highlight_color": settings.get("keyword_highlight_color"),
+        "background": bool(settings.get("caption_background")),
+        "position": settings.get("caption_position") if settings.get("caption_position") in SAFE_POSITIONS else "bottom",
+        "crop_bias": max(0.0, min(1.0, bias)),
+    }
 
 
 def settings_for(job: dict, project: dict) -> dict:
@@ -157,6 +188,7 @@ def run_process_job(job: dict) -> dict:
 
         # 6 ── render each clip
         state.stage("rendering", "Rendering vertical clips")
+        style_options = render_options(settings)
         rendered: list[dict] = []
         for i, (cand, row) in enumerate(zip(chosen, candidate_rows)):
             state.clips(i, len(chosen), f"Rendering clip {i + 1} of {len(chosen)}")
@@ -177,6 +209,7 @@ def run_process_job(job: dict) -> dict:
                     source=local, dest=out_video, start=cand["start"], end=cand["end"],
                     aspect_ratio=settings["aspect_ratio"], caption_style=settings["caption_style"],
                     segments=transcript["segments"], captions=bool(settings["captions"]),
+                    style_options=style_options,
                 )
                 from app.rendering.cropper import output_size
                 w, h = output_size(settings["aspect_ratio"])
@@ -230,6 +263,10 @@ def run_process_job(job: dict) -> dict:
 
         total = time.time() - started
         log.info("job %s done in %.1fs (%d clips)", job_id, total, counters["clips"])
+        job_completed(
+            user_id=job["user_id"], job_id=job_id, project_id=job["project_id"],
+            clips=counters["clips"], duration_seconds=duration,
+        )
         return {
             "clips": counters["clips"], "transcript_id": transcript_id,
             "duration_seconds": duration, "elapsed_seconds": round(total, 1),
@@ -291,6 +328,7 @@ def run_render_job(job: dict) -> dict:
             aspect_ratio=overrides.get("aspect_ratio", clip.get("aspect_ratio") or "9:16"),
             caption_style=overrides.get("caption_style", clip.get("caption_style") or "bold_keyword"),
             segments=segments, captions=bool(settings.get("captions", True)),
+            style_options=render_options(settings),
         )
         from app.rendering.cropper import output_size
         w, h = output_size(overrides.get("aspect_ratio", clip.get("aspect_ratio") or "9:16"))
@@ -355,9 +393,14 @@ def _fail(job: dict, code: str, message: str) -> None:
     log.error("job %s -> %s (%s): %s", job["id"], status, code, message[:200])
     if status == "failed":
         repository.update_project(job["project_id"], {"status": "failed"})
+        job_failed(user_id=job["user_id"], job_id=job["id"],
+                   project_id=job["project_id"], message=message)
         if job.get("kind") == "render":
             repository.update("ac_render_jobs", {"job_id": f"eq.{job['id']}"},
                               {"status": "failed", "overrides": {"error": message[:500]}})
+    elif status == "retrying":
+        job_retrying(user_id=job["user_id"], job_id=job["id"], project_id=job["project_id"],
+                     attempt=int(job.get("attempts") or 1), max_attempts=int(job.get("max_attempts") or 3))
 
 
 from app.ai.gemini_client import AIError as AIErrorAlias  # noqa: E402  (import at end to avoid cycles)

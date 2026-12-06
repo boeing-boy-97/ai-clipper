@@ -4,6 +4,9 @@ import {
   approveJob, bulkApprove, cancelJob, createPublishingJobs, listPublishingJobs,
   rescheduleJob, retryJob, assertJobOwner,
 } from "../services/publishingService.js";
+import { logger } from "../utils/logger.js";
+import { env } from "../config/env.js";
+import { syncRecentlyPublishedMetrics } from "../services/metricsService.js";
 import { runPublisherTick } from "../services/publisherService.js";
 import { audit } from "../utils/audit.js";
 import { rateLimit } from "../middleware/rateLimit.js";
@@ -112,14 +115,29 @@ publishingRoutes.patch("/jobs/:id/schedule", async (req, res, next) => {
 /**
  * Internal tick, called by the publisher worker (or a Railway cron) with the shared
  * worker token. Normal users cannot trigger publishing out of band.
+ *
+ * The tick also refreshes platform metrics for recently published posts, so analytics
+ * stay current without a separate cron entry point. Metrics failures never fail the tick:
+ * publishing must keep working even when a platform's metrics API is unavailable.
  */
 publishingRoutes.post("/tick", async (req, res, next) => {
   try {
     const token = req.headers["x-worker-token"];
-    const expected = process.env.WORKER_TOKEN ?? "";
+    const expected = env.workerToken;
     if (!expected || token !== expected) throw forbidden("Worker token required");
     const workerId = String(req.body?.worker_id ?? "api-tick");
-    res.json({ success: true, data: await runPublisherTick(workerId) });
+    const result = await runPublisherTick(workerId);
+
+    const metrics = Boolean(req.body?.metrics ?? true);
+    let metricsResult: Awaited<ReturnType<typeof syncRecentlyPublishedMetrics>> | null = null;
+    if (metrics) {
+      try {
+        metricsResult = await syncRecentlyPublishedMetrics();
+      } catch (e) {
+        logger.warn({ err: e instanceof Error ? e.message : e }, "scheduled metrics sync failed");
+      }
+    }
+    res.json({ success: true, data: { ...result, metrics: metricsResult } });
   } catch (e) { next(e); }
 });
 

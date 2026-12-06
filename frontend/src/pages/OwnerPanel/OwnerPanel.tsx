@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { apiCall, DEMO } from "../../services/api";
-import { integrationsApi } from "../../services/integrations";
+import {
+  type AdminAuditRow, type AdminHealth, type AdminJob, type AdminPublishingRow, type AdminUser,
+  adminApi, integrationsApi,
+} from "../../services/integrations";
 import { Card } from "../../components/layout/Card";
 import { Button } from "../../components/forms/Button";
 import { Field } from "../../components/forms/Field";
@@ -32,6 +35,39 @@ export default function OwnerPanel() {
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
 
+  // ── operations data (users / jobs / health / audit) ──
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [jobs, setJobs] = useState<AdminJob[]>([]);
+  const [publishing, setPublishing] = useState<AdminPublishingRow[]>([]);
+  const [health, setHealth] = useState<AdminHealth | null>(null);
+  const [auditRows, setAuditRows] = useState<AdminAuditRow[]>([]);
+  const [opsError, setOpsError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [busyUser, setBusyUser] = useState<string | null>(null);
+  const [busyJob, setBusyJob] = useState<string | null>(null);
+
+  async function loadOps(q?: string) {
+    setOpsError(null);
+    const [u, j, p, h, a] = await Promise.all([
+      adminApi.users({ q: q || undefined, limit: 25 }).catch((e) => e),
+      adminApi.jobs({ limit: 25 }).catch((e) => e),
+      adminApi.publishing().catch((e) => e),
+      adminApi.health().catch((e) => e),
+      adminApi.auditLogs(25).catch((e) => e),
+    ]);
+    const problems: string[] = [];
+    const take = <T,>(v: T | Error, apply: (x: T) => void, label: string) => {
+      if (v instanceof Error) problems.push(`${label}: ${v.message}`);
+      else apply(v as T);
+    };
+    take<AdminUser[]>(u, setUsers, "users");
+    take<AdminJob[]>(j, setJobs, "jobs");
+    take<AdminPublishingRow[]>(p, setPublishing, "publishing");
+    take<AdminHealth>(h, setHealth, "health");
+    take<AdminAuditRow[]>(a, setAuditRows, "audit log");
+    if (problems.length) setOpsError(problems.join(" · "));
+  }
+
   async function load() {
     if (DEMO) { setRole("owner"); setApps([]); setErr(null); setLoading(false); return; }
     try {
@@ -39,6 +75,7 @@ export default function OwnerPanel() {
       setRole(providers.role);
       if (providers.role === "owner" || providers.role === "admin") {
         setApps(await apiCall<OauthApp[]>("/integrations/oauth-apps"));
+        await loadOps();
       }
       setErr(null);
     } catch (e) { setErr(e instanceof Error ? e.message : "Could not load the control center"); }
@@ -174,6 +211,240 @@ export default function OwnerPanel() {
           </div>
         </div>
       </Card>
+
+      <Card
+        className="mt-4"
+        title="System health"
+        description="Measured at request time — no cached or estimated values."
+        actions={<Button size="sm" onClick={() => loadOps(search)}>Refresh</Button>}
+      >
+        <InlineError>{opsError}</InlineError>
+        {!health ? (
+          <p className="hint">Health data unavailable.</p>
+        ) : (
+          <div className="health-grid">
+            <div className="health-cell">
+              <span className="health-cell__label">Database latency</span>
+              <span className={`health-cell__value ${health.database_latency_ms > 800 ? "is-warn" : ""}`}>
+                {health.database_latency_ms} ms
+              </span>
+            </div>
+            <div className="health-cell">
+              <span className="health-cell__label">Queued jobs</span>
+              <span className="health-cell__value">{health.queued_jobs}</span>
+            </div>
+            <div className="health-cell">
+              <span className="health-cell__label">Processing now</span>
+              <span className="health-cell__value">{health.processing_jobs}</span>
+            </div>
+            <div className="health-cell">
+              <span className="health-cell__label">Publishes due</span>
+              <span className="health-cell__value">{health.due_publishing}</span>
+            </div>
+            <div className="health-cell">
+              <span className="health-cell__label">Last job</span>
+              <span className="health-cell__value">
+                {health.last_job_at ? new Date(health.last_job_at).toLocaleString() : "none yet"}
+              </span>
+            </div>
+            <div className="health-cell">
+              <span className="health-cell__label">Worker seen</span>
+              <span className="health-cell__value">{health.worker_seen ? "yes" : "no jobs yet"}</span>
+            </div>
+          </div>
+        )}
+      </Card>
+
+      <Card
+        className="mt-4"
+        title="Customers"
+        description="Roles, plans, quotas and suspension. Changes take effect on the customer's next request."
+        actions={
+          <div className="owner-search">
+            <input
+              className="input" placeholder="Search display name" value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") loadOps(search); }}
+              aria-label="Search customers"
+            />
+            <Button size="sm" onClick={() => loadOps(search)}>Search</Button>
+          </div>
+        }
+      >
+        {users.length === 0 ? (
+          <p className="hint">No customers match.</p>
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Customer</th><th>Role</th><th>Plan</th><th>Projects</th>
+                  <th>Failed jobs</th><th>Status</th><th aria-label="Actions" />
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((u) => (
+                  <tr key={u.id}>
+                    <td>
+                      <div className="cell-strong">{u.display_name ?? "Unnamed"}</div>
+                      <div className="cell-mono">{u.id.slice(0, 8)}</div>
+                    </td>
+                    <td>
+                      <select
+                        className="input input--sm" value={u.role} disabled={busyUser === u.id}
+                        aria-label={`Role for ${u.display_name ?? u.id}`}
+                        onChange={async (e) => {
+                          setBusyUser(u.id);
+                          try {
+                            const updated = await adminApi.updateUser(u.id, { role: e.target.value as AdminUser["role"] });
+                            setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, role: updated.role } : x)));
+                          } catch (err) {
+                            setOpsError(err instanceof Error ? err.message : "Could not change the role");
+                          } finally { setBusyUser(null); }
+                        }}
+                      >
+                        <option value="user">user</option>
+                        <option value="admin">admin</option>
+                        <option value="owner">owner</option>
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        className="input input--sm" value={u.plan_tier} disabled={busyUser === u.id}
+                        aria-label={`Plan for ${u.display_name ?? u.id}`}
+                        onChange={async (e) => {
+                          setBusyUser(u.id);
+                          try {
+                            const updated = await adminApi.updateUser(u.id, { plan_tier: e.target.value });
+                            setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, plan_tier: updated.plan_tier } : x)));
+                          } catch (err) {
+                            setOpsError(err instanceof Error ? err.message : "Could not change the plan");
+                          } finally { setBusyUser(null); }
+                        }}
+                      >
+                        {["free", "starter", "pro", "team", "enterprise"].map((t) => (
+                          <option key={t} value={t}>{t}</option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="mono">{u.projects}</td>
+                    <td className="mono">{u.failed_jobs}</td>
+                    <td>
+                      <StatusBadge
+                        status={u.suspended_at ? "failed" : "active"}
+                        label={u.suspended_at ? "suspended" : "active"}
+                      />
+                    </td>
+                    <td className="cell-actions">
+                      <Button
+                        size="sm" variant={u.suspended_at ? "secondary" : "danger"}
+                        disabled={busyUser === u.id}
+                        onClick={async () => {
+                          setBusyUser(u.id);
+                          try {
+                            const reason = u.suspended_at ? undefined : window.prompt("Reason for suspension (shown to the customer):") ?? undefined;
+                            if (!u.suspended_at && reason === undefined) { setBusyUser(null); return; }
+                            const updated = await adminApi.suspend(u.id, !u.suspended_at, reason);
+                            setUsers((prev) => prev.map((x) => (x.id === u.id
+                              ? { ...x, suspended_at: updated.suspended_at, suspended_reason: updated.suspended_reason }
+                              : x)));
+                          } catch (err) {
+                            setOpsError(err instanceof Error ? err.message : "Could not change suspension");
+                          } finally { setBusyUser(null); }
+                        }}
+                      >
+                        {u.suspended_at ? "Restore" : "Suspend"}
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <Card
+        className="mt-4"
+        title="Recent jobs"
+        description="Every job across all customers. Requeue puts a failed job back on the queue without touching its source."
+      >
+        {jobs.length === 0 ? (
+          <p className="hint">No jobs yet.</p>
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr><th>Job</th><th>Kind</th><th>Status</th><th>Stage</th><th>Attempts</th><th>Created</th><th aria-label="Actions" /></tr>
+              </thead>
+              <tbody>
+                {jobs.map((j) => (
+                  <tr key={j.id}>
+                    <td className="cell-mono">{j.id.slice(0, 8)}</td>
+                    <td>{j.kind}</td>
+                    <td><StatusBadge status={j.status} /></td>
+                    <td className="cell-muted">{j.stage ?? "—"}</td>
+                    <td className="mono">{j.attempts}/{j.max_attempts}</td>
+                    <td className="cell-muted">{new Date(j.created_at).toLocaleString()}</td>
+                    <td className="cell-actions">
+                      {["failed", "cancelled", "stalled"].includes(j.status) && (
+                        <Button
+                          size="sm" variant="secondary" disabled={busyJob === j.id}
+                          onClick={async () => {
+                            setBusyJob(j.id);
+                            try {
+                              await adminApi.requeueJob(j.id);
+                              await loadOps(search);
+                            } catch (err) {
+                              setOpsError(err instanceof Error ? err.message : "Could not requeue the job");
+                            } finally { setBusyJob(null); }
+                          }}
+                        >
+                          Requeue
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <div className="owner-grid mt-4">
+        <Card title="Publishing queue" description="Scheduled and failed posts across all customers.">
+          {publishing.length === 0 ? (
+            <p className="hint">Nothing in the queue.</p>
+          ) : (
+            <ul className="policy">
+              {publishing.slice(0, 8).map((p) => (
+                <li key={p.id}>
+                  <span>
+                    <code className="mono">{p.platform}</code>{" "}
+                    <span className="cell-muted">{p.scheduled_at ? new Date(p.scheduled_at).toLocaleString() : "no schedule"}</span>
+                  </span>
+                  <StatusBadge status={p.status} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+        <Card title="Audit log" description="The 25 most recent privileged actions.">
+          {auditRows.length === 0 ? (
+            <p className="hint">No audit entries yet.</p>
+          ) : (
+            <ul className="policy">
+              {auditRows.map((a) => (
+                <li key={a.id}>
+                  <span className="mono">{a.action}</span>
+                  <span className="cell-muted">{new Date(a.created_at).toLocaleTimeString()}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
 
       <div className="owner-grid mt-4">
         <Card title="Publishing policy">

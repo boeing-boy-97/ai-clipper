@@ -129,14 +129,213 @@ export const analyticsApi = {
     }>("/analytics/overview"),
   posts: () => apiCall<unknown[]>("/analytics/posts"),
   topPerforming: () => apiCall<unknown[]>("/analytics/top-performing"),
+  /** Pulls fresh numbers from the platforms' official APIs. */
+  syncMetrics: () =>
+    apiCall<{ checked: number; updated: number; skipped: number; failed: number; errors: { jobId: string; platform: string; message: string }[] }>(
+      "/analytics/sync", { method: "POST" },
+    ),
   platformComparison: () =>
     apiCall<Record<string, { posts: number; likes: number; comments: number; views: number }>>(
       "/analytics/platform-comparison",
     ),
 };
 
+/** Every notification kind the backend can emit (mirrors the DB check constraint). */
+export type NotificationKind =
+  | "processing_completed" | "processing_failed" | "processing_retrying"
+  | "clips_generated" | "approval_required" | "publish_success" | "publish_failed"
+  | "schedule_reminder" | "integration_expired" | "quota_warning" | "system" | "info";
+
+export type AppNotification = {
+  id: string;
+  kind: NotificationKind;
+  type: NotificationKind;
+  title: string;
+  body: string | null;
+  severity: "info" | "success" | "warning" | "error";
+  read_at: string | null;
+  created_at: string;
+  link: string | null;
+  job_id: string | null;
+};
+
 export const notificationsApi = {
-  list: () => apiCall<{ id: string; title: string; body: string | null; severity: string; read_at: string | null; created_at: string; link: string | null }[]>("/notifications"),
+  list: () => apiCall<AppNotification[]>("/notifications"),
   markRead: (id: string) => apiCall<unknown>(`/notifications/${id}/read`, { method: "PATCH" }),
+  markUnread: (id: string) => apiCall<unknown>(`/notifications/${id}/unread`, { method: "PATCH" }),
   markAllRead: () => apiCall<unknown>("/notifications/read-all", { method: "POST" }),
+};
+
+// ─────────────────────────── user settings ───────────────────────────
+export type UserSettings = {
+  ai_provider: "platform" | "openai" | "gemini" | "groq" | "anthropic";
+  transcription_provider: "platform" | "groq" | "openai";
+  analysis_provider: "platform" | "gemini" | "openai";
+  transcription_model: string | null;
+  analysis_model: string | null;
+  min_quality_score: number;
+  default_clip_count: number;
+  default_min_duration: number;
+  default_max_duration: number;
+  default_aspect_ratio: "9:16" | "1:1" | "16:9";
+  default_language: string;
+  default_content_type: string;
+  caption_style: "clean" | "bold_keyword" | "minimal" | "large_social";
+  caption_font: string;
+  caption_size: number;
+  caption_color: string;
+  caption_background: string;
+  keyword_highlight_color: string;
+  generate_metadata: boolean;
+  metadata_language: string;
+  default_publishing_mode: "manual_approval" | "schedule_approved" | "auto_publish";
+  default_privacy: "private" | "unlisted" | "public";
+  notify_on_complete: boolean;
+  notify_on_failure: boolean;
+  notify_on_approval_required: boolean;
+  clip_detection_prompt: string | null;
+};
+
+export type EffectiveProvider = {
+  provider: string;
+  source: "user" | "platform_owner" | "unavailable";
+  available: boolean;
+};
+
+export type EffectiveSettings = {
+  settings: UserSettings;
+  byok_allowed: boolean;
+  role: string;
+  transcription: EffectiveProvider & { model: string | null };
+  analysis: EffectiveProvider & { model: string | null };
+};
+
+export type Profile = {
+  id: string;
+  display_name: string | null;
+  role: "user" | "admin" | "owner";
+  plan_tier: string;
+  byok_allowed: boolean;
+  clips_quota: number;
+  minutes_quota: number;
+  suspended_at: string | null;
+  created_at: string;
+};
+
+export const settingsApi = {
+  profile: () => apiCall<Profile>("/settings/profile"),
+  updateProfile: (display_name: string) =>
+    apiCall<Profile>("/settings/profile", { method: "PATCH", body: JSON.stringify({ display_name }) }),
+  get: () => apiCall<UserSettings>("/settings"),
+  patch: (patch: Partial<UserSettings>) =>
+    apiCall<UserSettings>("/settings", { method: "PATCH", body: JSON.stringify(patch) }),
+  effective: () => apiCall<EffectiveSettings>("/settings/effective"),
+};
+
+// ─────────────────────────── owner / admin ───────────────────────────
+export type AdminUser = {
+  id: string;
+  display_name: string | null;
+  role: "user" | "admin" | "owner";
+  plan_tier: string;
+  byok_allowed: boolean;
+  clips_quota: number;
+  minutes_quota: number;
+  created_at: string;
+  suspended_at: string | null;
+  suspended_reason: string | null;
+  projects: number;
+  failed_jobs: number;
+};
+
+export type AdminJob = {
+  id: string;
+  user_id: string;
+  project_id: string | null;
+  kind: string;
+  status: string;
+  stage: string | null;
+  progress: number | null;
+  message: string | null;
+  attempts: number;
+  max_attempts: number;
+  error_code: string | null;
+  error_message: string | null;
+  locked_by: string | null;
+  created_at: string;
+  heartbeat_at: string | null;
+  finished_at: string | null;
+};
+
+/** Live system state the owner panel shows. Every field is measured, none are guesses. */
+export type AdminHealth = {
+  database_latency_ms: number;
+  queued_jobs: number;
+  processing_jobs: number;
+  due_publishing: number;
+  last_job_at: string | null;
+  worker_seen: boolean;
+};
+
+export type AdminPublishingRow = {
+  id: string;
+  user_id: string;
+  platform: string;
+  status: string;
+  attempt_count: number;
+  last_error_code: string | null;
+  last_error_message: string | null;
+  scheduled_at: string | null;
+  published_at: string | null;
+  created_at: string;
+};
+
+export type AdminAuditRow = {
+  id: string;
+  actor_user_id: string | null;
+  actor_role: string | null;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  metadata: Record<string, unknown> | null;
+  ip: string | null;
+  created_at: string;
+};
+
+export const adminApi = {
+  users: (params?: { q?: string; limit?: number; offset?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set("q", params.q);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    if (params?.offset) qs.set("offset", String(params.offset));
+    const suffix = qs.toString() ? `?${qs}` : "";
+    return apiCall<AdminUser[]>(`/admin/users${suffix}`);
+  },
+  updateUser: (id: string, patch: {
+    role?: AdminUser["role"]; plan_tier?: string; byok_allowed?: boolean;
+    clips_quota?: number; minutes_quota?: number;
+  }) => apiCall<AdminUser>(`/admin/users/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  suspend: (id: string, suspended: boolean, reason?: string) =>
+    apiCall<AdminUser>(`/admin/users/${id}/suspend`, {
+      method: "POST", body: JSON.stringify({ suspended, reason }),
+    }),
+  jobs: (params?: { status?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const suffix = qs.toString() ? `?${qs}` : "";
+    return apiCall<AdminJob[]>(`/admin/jobs${suffix}`);
+  },
+  /** One slow or spinning worker shows up here as a stale lease count. */
+  staleLeases: (status?: string) => {
+    const qs = new URLSearchParams();
+    if (status) qs.set("status", status);
+    const suffix = qs.toString() ? `?${qs}` : "";
+    return apiCall<AdminJob[]>(`/admin/jobs${suffix}`);
+  },
+  requeueJob: (id: string) => apiCall<unknown>(`/admin/jobs/${id}/requeue`, { method: "POST" }),
+  publishing: () => apiCall<AdminPublishingRow[]>("/admin/publishing"),
+  health: () => apiCall<AdminHealth>("/admin/health"),
+  auditLogs: (limit = 50, action?: string) =>
+    apiCall<AdminAuditRow[]>(`/admin/audit-logs?limit=${limit}${action ? `&action=${encodeURIComponent(action)}` : ""}`),
 };

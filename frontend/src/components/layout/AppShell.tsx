@@ -3,6 +3,7 @@ import { NavLink, Link, useNavigate } from "react-router-dom";
 import { signOut } from "../../services/auth";
 import { DEMO } from "../../services/api";
 import { Button } from "../forms/Button";
+import { NotificationBell } from "../navigation/NotificationBell";
 import "./AppShell.css";
 
 type NavGroup = { label: string; items: { to: string; label: string; end?: boolean }[] };
@@ -92,6 +93,7 @@ export function AppShell({ children, email }: { children: React.ReactNode; email
           </button>
           <div className="topbar__right">
             <span className="topbar__email truncate">{email ?? "Not signed in"}</span>
+            <NotificationBell />
           </div>
         </header>
         <main className="content">{children}</main>

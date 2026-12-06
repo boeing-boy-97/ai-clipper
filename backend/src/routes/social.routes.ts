@@ -3,10 +3,12 @@ import { env } from "../config/env.js";
 import {
   consumeOAuthState, createOAuthState, exchangeGoogleCode, getOauthAppConfig, saveTokens,
 } from "../services/oauthService.js";
-import { disconnectAccount, listSocialAccounts, upsertAccount, verifyAccount } from "../services/socialAccountService.js";
+import {
+  disconnectAccount, getOwnedAccount, listSocialAccounts, upsertAccount, verifyAccount,
+} from "../services/socialAccountService.js";
 import { getAccessToken } from "../services/oauthService.js";
 import { audit } from "../utils/audit.js";
-import { badRequest, serverError } from "../utils/errors.js";
+import { badRequest } from "../utils/errors.js";
 import { supabaseAdmin } from "../config/supabase.js";
 
 /** Authenticated routes (bearer token required). */
@@ -14,9 +16,6 @@ export const socialRoutes = Router();
 
 /** OAuth callbacks — identity is proven by the one-time `state` row, not a bearer token. */
 export const socialCallbackRoutes = Router();
-
-/** Public-ish callback: identity comes from the OAuth state row, not the URL. */
-const callbackBase = () => env.apiPublicUrl;
 
 socialRoutes.get("/accounts", async (req, res, next) => {
   try { res.json({ success: true, data: await listSocialAccounts(req.user!.id) }); } catch (e) { next(e); }
@@ -179,7 +178,11 @@ socialRoutes.post("/accounts/:id/verify", async (req, res, next) => {
 
 socialRoutes.post("/accounts/:id/refresh", async (req, res, next) => {
   try {
-    const token = await getAccessToken(req.params.id);
+    // Ownership is asserted before any token work: getAccessToken() uses the service role
+    // and would happily refresh *another tenant's* account if we passed the id straight through.
+    const account = await getOwnedAccount(req.params.id, req.user!.id);
+    const token = await getAccessToken(account.id);
+    await audit(req, "social.token_refreshed", { type: "social", id: account.id });
     res.json({ success: true, data: { refreshed: true, token_still_valid: !!token } });
   } catch (e) { next(e); }
 });
@@ -193,14 +196,12 @@ socialRoutes.delete("/accounts/:id", async (req, res, next) => {
 });
 
 socialRoutes.get("/accounts/:id/token-debug", async (req, res, next) => {
-  // deliberately exposes only metadata, never the token itself
+  // deliberately exposes only metadata, never the token itself — and only to the owner
   try {
+    const account = await getOwnedAccount(req.params.id, req.user!.id);
     const { data } = await supabaseAdmin.from("ac_oauth_tokens")
-      .select("access_token_expires_at, scopes, updated_at").eq("social_account_id", req.params.id).maybeSingle();
+      .select("access_token_expires_at, scopes, updated_at").eq("social_account_id", account.id).maybeSingle();
     if (!data) { res.status(404).json({ success: false, error: { code: "not_found", message: "No tokens stored" } }); return; }
     res.json({ success: true, data });
   } catch (e) { next(e); }
 });
-
-void callbackBase;
-void serverError;

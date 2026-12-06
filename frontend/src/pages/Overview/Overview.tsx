@@ -16,6 +16,8 @@ export default function Overview() {
   const [notes, setNotes] = useState<Notification[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [syncNote, setSyncNote] = useState<string | null>(null);
   const navigate = useNavigate();
 
   async function load() {
@@ -37,6 +39,25 @@ export default function Overview() {
   }
   useEffect(() => { load(); }, []);
 
+  /**
+   * Pulls fresh platform numbers (views, likes, reach) before re-reading the overview.
+   * Fails softly: a metrics API outage must not block the page from loading.
+   */
+  async function syncMetrics() {
+    setSyncing(true); setSyncNote(null);
+    try {
+      const r = await analyticsApi.syncMetrics();
+      setSyncNote(
+        r.failed > 0
+          ? `Updated ${r.updated} post(s); ${r.failed} could not be read (${r.errors[0]?.message ?? "platform error"}).`
+          : `Updated ${r.updated} post(s) from the platforms.`,
+      );
+      await load();
+    } catch (e) {
+      setSyncNote(e instanceof Error ? e.message : "The metrics sync failed");
+    } finally { setSyncing(false); }
+  }
+
   return (
     <div>
       <div className="page-head">
@@ -46,9 +67,12 @@ export default function Overview() {
         </div>
         <div className="page-head__actions">
           <Button onClick={load} disabled={loading}>Refresh</Button>
+          <Button onClick={syncMetrics} disabled={syncing || DEMO} loading={syncing}>Sync metrics</Button>
           <Button variant="primary" onClick={() => navigate("/new")}>Create automation</Button>
         </div>
       </div>
+
+      {syncNote && <div className="mb-4"><InlineNote>{syncNote}</InlineNote></div>}
 
       {DEMO && (
         <div className="mb-4">

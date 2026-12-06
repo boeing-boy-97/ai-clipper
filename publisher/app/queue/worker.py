@@ -114,9 +114,13 @@ def _fail(job: dict, code: str | None, message: str | None, attempt_id: str | No
     db.insert("ac_notifications", {
         "user_id": job["user_id"],
         "type": "publish_failed",
+        "kind": "publish_failed",
         "severity": "error" if status == "failed" else "warning",
         "title": "Publishing failed" if status == "failed" else "Publishing will retry",
         "body": f"{job['platform']}: {(message or 'unknown error')[:200]}",
+        # one row per job+attempt+outcome: a retried lease must not duplicate the notice
+        "dedupe_key": f"job:{job['id']}:attempt:{job.get('attempt_count')}:{status}",
+        "job_id": job["id"],
     })
     log.warning("job %s -> %s (%s)", job["id"], status, code)
 
@@ -217,10 +221,13 @@ def publish_one(job: dict) -> dict:
     })
     _attempt_end(attempt_id, "succeeded", post_id=result.external_post_id)
     db.insert("ac_notifications", {
-        "user_id": job["user_id"], "type": "publish_success", "severity": "success",
+        "user_id": job["user_id"], "type": "publish_success", "kind": "publish_success",
+        "severity": "success",
         "title": "Clip published",
         "body": f"Your clip is live on {job['platform']}.",
         "link": result.external_post_url,
+        "dedupe_key": f"job:{job['id']}:published",
+        "job_id": job["id"],
     })
     try:
         (CONFIG.temp_dir / f"{job['id']}.mp4").unlink(missing_ok=True)

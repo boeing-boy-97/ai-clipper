@@ -1,6 +1,9 @@
 import { Router } from "express";
 import { supabaseAdmin } from "../config/supabase.js";
 import { serverError } from "../utils/errors.js";
+import { rateLimit } from "../middleware/rateLimit.js";
+import { syncMetricsForUser } from "../services/metricsService.js";
+import { audit } from "../utils/audit.js";
 
 export const analyticsRoutes = Router();
 
@@ -39,6 +42,19 @@ analyticsRoutes.get("/overview", async (req, res, next) => {
         estimated_cost_usd: Number(cost.toFixed(4)),
       },
     });
+  } catch (e) { next(e); }
+});
+
+/**
+ * Pull fresh metrics from the platforms for the caller's published posts.
+ * This is what turns the analytics page from "no data" into real numbers; it only ever
+ * calls official APIs and records per-post failures instead of failing the whole request.
+ */
+analyticsRoutes.post("/sync", rateLimit({ windowMs: 60_000, max: 6 }), async (req, res, next) => {
+  try {
+    const result = await syncMetricsForUser(req.user!.id, 40);
+    await audit(req, "analytics.metrics.synced", undefined, { ...result, errors: result.errors.length });
+    res.json({ success: true, data: result });
   } catch (e) { next(e); }
 });
 

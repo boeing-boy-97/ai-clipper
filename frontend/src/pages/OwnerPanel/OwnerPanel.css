@@ -33,3 +33,31 @@
 @media (max-width: 680px) {
   .oauth-form { grid-template-columns: 1fr; }
 }
+
+/* ── operations: health grid, customer + job tables ── */
+.health-grid {
+  display: grid; gap: var(--s-3);
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.health-cell {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md);
+  background: var(--surface-sunken);
+}
+.health-cell__label { font-size: var(--fs-xs); color: var(--text-muted); }
+.health-cell__value { font-size: var(--fs-md); font-weight: 600; color: var(--text); }
+.health-cell__value.is-warn { color: var(--warning); }
+
+.owner-search { display: flex; gap: var(--s-2); align-items: center; }
+.owner-search .input { min-width: 180px; }
+
+.input--sm { padding: 4px 8px; font-size: var(--fs-xs); height: 30px; }
+.cell-strong { font-weight: 560; color: var(--text); }
+.cell-mono { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-muted); }
+.cell-muted { color: var(--text-muted); font-size: var(--fs-xs); }
+.cell-actions { text-align: right; white-space: nowrap; }
+
+@media (max-width: 680px) {
+  .owner-search { width: 100%; }
+  .owner-search .input { flex: 1; min-width: 0; }
+}

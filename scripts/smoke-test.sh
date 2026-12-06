@@ -130,6 +130,44 @@ else
 fi
 check "other user sees an empty project list" "$(curl -s -H "Authorization: Bearer $TOKEN2" "$API/api/v1/projects" | jqf "['data']")" "[]"
 
+echo "▶ Settings (per-user defaults)"
+check "GET /settings returns defaults" "$(curl -s "${AUTH[@]}" "$API/api/v1/settings" | jqf "['data']['default_clip_count']")" "5"
+check "PATCH /settings persists" "$(curl -s -X PATCH "${AUTH[@]}" "$API/api/v1/settings" \
+  -d '{"default_clip_count":7,"caption_brand_color":"#315E91"}' | jqf "['data']['default_clip_count']")" "7"
+check "PATCH /settings rejects bad clip count" "$(curl -s -X PATCH "${AUTH[@]}" "$API/api/v1/settings" \
+  -d '{"default_clip_count":99}' | jqf "['error']['code']")" "validation_error"
+check "PATCH /settings rejects an inverted duration pair" "$(curl -s -X PATCH "${AUTH[@]}" "$API/api/v1/settings" \
+  -d '{"default_min_duration":90}' | jqf "['error']['code']")" "bad_request"
+check "GET /settings/effective reports provider availability" "$(curl -s "${AUTH[@]}" "$API/api/v1/settings/effective" \
+  | jqf "['data']['analysis']['available']")" "False"
+
+echo "▶ Admin guards (non-owner)"
+check "non-owner cannot list users" "$(curl -s -o /dev/null -w '%{http_code}' "${AUTH[@]}" "$API/api/v1/admin/users")" "403"
+check "non-owner cannot read admin health" "$(curl -s -o /dev/null -w '%{http_code}' "${AUTH[@]}" "$API/api/v1/admin/health")" "403"
+
+echo "▶ Notifications"
+check "list notifications is an array" "$(curl -s "${AUTH[@]}" "$API/api/v1/notifications" | jq -c '.data | type')" '"array"'
+check "notification preferences default on" "$(curl -s "${AUTH[@]}" "$API/api/v1/settings" | jqf "['data']['notify_on_complete']")" "True"
+
+echo "▶ Metrics sync"
+check "analytics sync is callable and reports counts" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/analytics/sync" \
+  | jqf "['data']['checked']")" "0"
+
+echo "▶ Caption/render validation"
+check "re-render rejects end before start" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/clips/00000000-0000-0000-0000-000000000000/render" \
+  -d '{"start_seconds":10,"end_seconds":5}' | jqf "['error']['code']")" "validation_error"
+check "re-render rejects non-hex colour" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/clips/00000000-0000-0000-0000-000000000000/render" \
+  -d '{"caption_color":"red"}' | jqf "['error']['code']")" "validation_error"
+check "re-render rejects out-of-range crop bias" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/clips/00000000-0000-0000-0000-000000000000/render" \
+  -d '{"crop_bias":4}' | jqf "['error']['code']")" "validation_error"
+
+echo "▶ Removed stubs"
+check "drive connect is gone (404)" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "${AUTH[@]}" "$API/api/v1/sources/drive/connect")" "404"
+
+echo "▶ Cross-tenant token access"
+check "cannot refresh another tenant's account" "$(curl -s -X POST -H "Authorization: Bearer $TOKEN2" \
+  "$API/api/v1/social/accounts/00000000-0000-0000-0000-000000000000/refresh" | jqf "['error']['code']")" "not_found"
+
 echo "▶ Cleanup"
 check "delete project" "$(curl -s -X DELETE "${AUTH[@]}" "$API/api/v1/projects/$PID" | jqf "['success']")" "True"
 

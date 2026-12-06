@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, DEMO } from "../../services/api";
 import type { Clip, Project } from "../../types";
 import { Card } from "../../components/layout/Card";
@@ -14,6 +14,9 @@ import "./Clips.css";
 type Row = Clip & { projectName: string };
 
 export default function Clips() {
+  const [params] = useSearchParams();
+  /** Deep link from a "clips ready" notification: /clips?project=<id>. */
+  const projectFilter = params.get("project");
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -26,7 +29,8 @@ export default function Clips() {
   async function load() {
     setLoading(true);
     try {
-      const projects: Project[] = await api.listProjects();
+      const allProjects: Project[] = await api.listProjects();
+      const projects = projectFilter ? allProjects.filter((p) => p.id === projectFilter) : allProjects;
       const all = await Promise.all(projects.map(async (p) => {
         const clips = await api.listClips(p.id).catch(() => [] as Clip[]);
         return clips.map((c) => ({ ...c, projectName: p.name }));
@@ -37,7 +41,8 @@ export default function Clips() {
       setErr(e instanceof Error ? e.message : "Could not load clips");
     } finally { setLoading(false); }
   }
-  useEffect(() => { load(); }, []);
+  // Re-run when the deep link target changes so navigating between projects works.
+  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [projectFilter]);
 
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase();

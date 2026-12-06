@@ -35,7 +35,7 @@
 .editor .btn--ghost { color: var(--editor-text-muted); }
 .editor .btn--ghost:hover:not(:disabled) { background: var(--editor-surface-2); color: var(--editor-text); }
 .editor .input, .editor .select { background: var(--editor-surface-2); border-color: var(--editor-border); color: var(--editor-text); }
-.editor .input:focus, .editor .select:focus { border-color: var(--editor-accent); box-shadow: 0 0 0 3px rgba(76, 141, 255, 0.18); }
+.editor .input:focus, .editor .select:focus { border-color: var(--editor-accent); box-shadow: 0 0 0 3px rgba(111, 156, 201, 0.28); }
 .editor .label { color: var(--editor-text-muted); }
 .editor .hint { color: #7d8794; }
 .editor .field__error { color: #ff9b9b; }
@@ -68,16 +68,28 @@
 .editor__canvas video { width: 100%; height: 100%; object-fit: contain; background: #000; }
 .editor__canvas-empty { display: grid; gap: 8px; place-items: center; color: #6f7a88; font-size: var(--fs-xs); }
 .editor__canvas-icon { font-size: 26px; }
+/* Live caption preview — mirrors the ASS styling the renderer will burn in. */
 .editor__caption-preview {
   position: absolute;
-  left: 12px; right: 12px; bottom: 44px;
+  left: 10px; right: 10px;
   text-align: center;
-  font-size: 13px;
   font-weight: 650;
-  color: #fff;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  line-height: 1.25;
+  padding: 4px 8px;
+  border-radius: 4px;
   pointer-events: none;
 }
+.editor__caption-preview--bottom { bottom: 10%; }
+.editor__caption-preview--middle { top: 46%; }
+.editor__caption-preview--top { top: 8%; }
+
+.editor__check {
+  display: flex; align-items: center; gap: var(--s-2);
+  font-size: var(--fs-xs); color: var(--editor-text);
+  margin: var(--s-2) 0 var(--s-3);
+  cursor: pointer;
+}
+.editor__range-input { width: 100%; accent-color: var(--editor-accent); }
 
 .editor__timeline { padding: 0 2px; }
 .editor__track {
@@ -92,7 +104,7 @@
 }
 .editor__range {
   position: absolute; top: 0; bottom: 0;
-  background: rgba(76, 141, 255, 0.28);
+  background: rgba(111, 156, 201, 0.30);
   border-left: 2px solid var(--editor-accent);
   border-right: 2px solid var(--editor-accent);
   min-width: 2px;
@@ -128,4 +140,4 @@
 .editor__cue-text { color: #b6bfca; }
 
 .editor .inline-error { background: rgba(180, 35, 24, 0.16); border-color: rgba(255, 155, 155, 0.35); color: #ffb3b3; }
-.editor .inline-note { background: rgba(76, 141, 255, 0.12); border-color: rgba(76, 141, 255, 0.35); color: #a9c6ff; }
+.editor .inline-note { background: rgba(111, 156, 201, 0.14); border-color: rgba(111, 156, 201, 0.40); color: #c2d6ea; }

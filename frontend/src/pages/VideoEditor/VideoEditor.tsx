@@ -10,7 +10,7 @@ import "./VideoEditor.css";
 
 /**
  * Dark workspace — the only place a dark surface is used, because judging video,
- * captions and safe areas is materially easier against #16191f than against white.
+ * captions and safe areas is materially easier against #171A1F than against white.
  * Edits are saved to the clip, then a NEW render job is queued on the server.
  */
 export default function VideoEditor() {
@@ -26,6 +26,16 @@ export default function VideoEditor() {
   const [style, setStyle] = useState("bold_keyword");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
+  const [renderError, setRenderError] = useState<string | null>(null);
+
+  // Caption styling — every value here is sent to the render API and applied by FFmpeg.
+  const [font, setFont] = useState("Inter");
+  const [fontSize, setFontSize] = useState(66);
+  const [textColor, setTextColor] = useState("#FFFFFF");
+  const [highlightColor, setHighlightColor] = useState("#FACC15");
+  const [background, setBackground] = useState(false);
+  const [position, setPosition] = useState<"bottom" | "middle" | "top">("bottom");
+  const [cropBias, setCropBias] = useState(0.5);
 
   useEffect(() => {
     (async () => {
@@ -51,19 +61,37 @@ export default function VideoEditor() {
     [clip, start, end],
   );
 
+  const stylePayload = {
+    caption_font: font,
+    caption_size: fontSize,
+    caption_color: textColor,
+    keyword_highlight_color: highlightColor,
+    caption_background: background,
+    caption_position: position,
+    crop_bias: cropBias,
+  };
+
   async function saveAndRender() {
     if (invalid) { setErr("The end time must be at least 1 second after the start time."); return; }
-    setSaving(true); setErr(null); setSaved(null);
+    setSaving(true); setErr(null); setSaved(null); setRenderError(null);
     try {
-      await api.updateClip(clipId, { title, start_seconds: start, end_seconds: end, aspect_ratio: aspect, caption_style: style } as Partial<Clip>);
-      try {
-        await api.renderClip(clipId, { start_seconds: start, end_seconds: end, aspect_ratio: aspect, caption_style: style });
-        setSaved("Saved. A re-render job has been queued — the new version replaces this clip when it finishes.");
-      } catch {
-        setSaved("Changes saved. Re-render will queue once the backend is connected.");
-      }
+      await api.updateClip(clipId, {
+        title, start_seconds: start, end_seconds: end, aspect_ratio: aspect, caption_style: style,
+      } as Partial<Clip>);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not save the clip");
+      setSaving(false);
+      return;
+    }
+    try {
+      await api.renderClip(clipId, {
+        start_seconds: start, end_seconds: end, aspect_ratio: aspect, caption_style: style,
+        ...stylePayload,
+      });
+      setSaved("Saved. A re-render job is queued — this clip updates when it finishes.");
+    } catch (e) {
+      // Never claim success here: the metadata saved but no new video was queued.
+      setRenderError(e instanceof Error ? e.message : "The re-render could not be queued");
     } finally { setSaving(false); }
   }
 
@@ -105,7 +133,16 @@ export default function VideoEditor() {
               </div>
             )}
             {cuePreview.length > 0 && (
-              <div className="editor__caption-preview">
+              <div
+                className={`editor__caption-preview editor__caption-preview--${position}`}
+                style={{
+                  color: textColor,
+                  fontSize: `${Math.round(fontSize * 0.28)}px`,
+                  fontFamily: font === "DejaVu Sans" ? "var(--font-sans)" : "var(--font-sans)",
+                  background: background ? "rgba(0,0,0,0.55)" : "transparent",
+                  textShadow: background ? "none" : "0 1px 3px rgba(0,0,0,0.85)",
+                }}
+              >
                 {cuePreview[0].text.slice(0, 90)}
               </div>
             )}
@@ -165,6 +202,51 @@ export default function VideoEditor() {
           </div>
 
           <div className="editor__panel-section">
+            <h2 className="editor__panel-title">Caption styling</h2>
+            <div className="editor__grid-2">
+              <Field label="Font" htmlFor="ed-font">
+                <select id="ed-font" className="select editor__input" value={font} onChange={(e) => setFont(e.target.value)}>
+                  <option value="Inter">Inter</option>
+                  <option value="DejaVu Sans">DejaVu Sans</option>
+                  <option value="Roboto">Roboto</option>
+                  <option value="Montserrat">Montserrat</option>
+                </select>
+              </Field>
+              <Field label="Size" htmlFor="ed-size">
+                <input id="ed-size" className="input editor__input" type="number" min={28} max={120}
+                  value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))} />
+              </Field>
+              <Field label="Text colour" htmlFor="ed-color">
+                <input id="ed-color" className="input editor__input" type="color"
+                  value={textColor} onChange={(e) => setTextColor(e.target.value.toUpperCase())} />
+              </Field>
+              <Field label="Highlight" htmlFor="ed-highlight" hint="Used for the emphasised word.">
+                <input id="ed-highlight" className="input editor__input" type="color"
+                  value={highlightColor} onChange={(e) => setHighlightColor(e.target.value.toUpperCase())} />
+              </Field>
+            </div>
+            <Field label="Position" htmlFor="ed-position">
+              <select id="ed-position" className="select editor__input" value={position}
+                onChange={(e) => setPosition(e.target.value as typeof position)}>
+                <option value="bottom">Bottom</option>
+                <option value="middle">Middle</option>
+                <option value="top">Top</option>
+              </select>
+            </Field>
+            <label className="editor__check">
+              <input type="checkbox" checked={background} onChange={(e) => setBackground(e.target.checked)} />
+              <span>Solid caption background</span>
+            </label>
+            <Field label="Framing (horizontal crop)" htmlFor="ed-crop" hint="Left keeps — Centre — right keeps">
+              <input
+                id="ed-crop" className="editor__range-input" type="range" min={0} max={1} step={0.05}
+                value={cropBias} onChange={(e) => setCropBias(Number(e.target.value))}
+                aria-valuetext={`${Math.round(cropBias * 100)}% from the left`}
+              />
+            </Field>
+          </div>
+
+          <div className="editor__panel-section">
             <h2 className="editor__panel-title">Captions in range</h2>
             {cuePreview.length === 0 ? (
               <p className="hint">No transcript segments inside this range.</p>
@@ -181,6 +263,7 @@ export default function VideoEditor() {
           </div>
 
           {err && <InlineError>{err}</InlineError>}
+          {renderError && <InlineError>{renderError}</InlineError>}
           {saved && <InlineNote>{saved}</InlineNote>}
         </aside>
       </div>

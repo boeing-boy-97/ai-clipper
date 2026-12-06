@@ -122,9 +122,6 @@ sourceRoutes.get("/:id", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-sourceRoutes.post("/drive/connect", (_req, res) => {
-  res.status(501).json({
-    success: false,
-    error: { code: "not_implemented", message: "Google Drive import is planned for release 2. Use upload or YouTube import." },
-  });
-});
+// NOTE: Google Drive import is not implemented. It needs a Google OAuth grant with
+// drive.readonly, which the YouTube publish grant does not provide, so there is no
+// endpoint here — the UI offers direct upload and YouTube import only.

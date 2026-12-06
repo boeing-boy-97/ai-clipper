@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "../config/supabase.js";
+import { notify } from "../services/notificationService.js";
 import { env } from "../config/env.js";
 import { getAdapter } from "../publishing/adapters/index.js";
 import { getAccessToken, markNeedsReconnect } from "./oauthService.js";
@@ -139,11 +140,15 @@ export async function processJob(jobId: string) {
     }).eq("id", job.id);
 
     await finishAttempt(attempt?.id, "succeeded", { postId: result.externalPostId });
-    await supabaseAdmin.from("ac_notifications").insert({
-      user_id: job.user_id, type: "publish_success", severity: "success",
+    await notify({
+      userId: job.user_id ?? "",
+      kind: "publish_success",
       title: "Clip published",
       body: `${job.title ?? "Your clip"} is now live on ${job.platform}.`,
+      severity: "success",
       link: result.externalPostUrl ?? undefined,
+      dedupeKey: `job:${job.id}:published`,
+      jobId: job.id,
     });
     logger.info({ jobId: job.id, platform: job.platform }, "published");
     return { ok: true, url: result.externalPostUrl };
@@ -157,10 +162,15 @@ export async function processJob(jobId: string) {
       last_error_message: message.slice(0, 800),
     }).eq("id", job.id);
     await finishAttempt(attempt?.id, "failed", { errorMessage: message });
-    await supabaseAdmin.from("ac_notifications").insert({
-      user_id: job.user_id, type: "publish_failed", severity: "error",
+    await notify({
+      userId: job.user_id ?? "",
+      kind: "publish_failed",
       title: "Publishing failed",
       body: `${job.platform}: ${message.slice(0, 200)}`,
+      severity: "error",
+      link: "/publishing",
+      dedupeKey: `job:${job.id}:failed`,
+      jobId: job.id,
     });
     return { ok: false, error: message };
   }

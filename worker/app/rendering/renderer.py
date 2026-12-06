@@ -39,7 +39,10 @@ def render_clip(
     captions: bool = True,
     crop_bias: float = 0.5,
     font_dir: Path | None = None,
+    style_options: dict | None = None,
 ) -> RenderResult:
+    opts = style_options or {}
+    crop_bias = float(opts.get("crop_bias", crop_bias) or 0.5)
     aspect_ratio = aspect_ratio if aspect_ratio in SAFE_ASPECTS else "9:16"
     caption_style = caption_style if caption_style in SAFE_STYLES else "bold_keyword"
     start = max(0.0, float(start))
@@ -56,7 +59,12 @@ def render_clip(
     cues = clip_segments(segments, start, end) if segments else []
     if captions and cues:
         write_srt(cues, srt_path)
-        ass_path = write_ass(cues, dest.with_suffix(".ass"), caption_style, width=width, height=height)
+        ass_path = write_ass(
+            cues, dest.with_suffix(".ass"), caption_style, width=width, height=height,
+            font=opts.get("font"), font_size=opts.get("font_size"),
+            text_color=opts.get("text_color"), highlight_color=opts.get("highlight_color"),
+            background=bool(opts.get("background")), position=opts.get("position") or "bottom",
+        )
         vf.append(f"ass={_escape_filter_path(ass_path)}")
     else:
         srt_path.write_text("", encoding="utf-8")

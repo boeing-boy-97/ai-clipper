@@ -54,6 +54,11 @@ export async function upsertAccount(input: {
   return data;
 }
 
+/** Owner check used by any route that acts on a single connected account. */
+export async function getOwnedAccount(accountId: string, userId: string) {
+  return assertAccountOwner(accountId, userId);
+}
+
 export async function disconnectAccount(accountId: string, userId: string) {
   await assertAccountOwner(accountId, userId);
   // cancel anything pending for this account so nothing publishes silently later

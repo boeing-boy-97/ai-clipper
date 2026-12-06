@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { supabaseAdmin } from "../config/supabase.js";
+import { notify } from "./notificationService.js";
 import { storage } from "./storageService.js";
 import { getAdapter, supportedPlatforms } from "../publishing/adapters/index.js";
 import { assertAccountOwner } from "./socialAccountService.js";
@@ -110,6 +111,23 @@ export async function createPublishingJobs(input: {
       if (insErr) throw serverError(insErr.message);
       if (data) created.push(data);
     }
+  }
+
+  if (created.length) {
+    const needsApproval = created.filter((j) => j.status === "pending_approval").length;
+    await notify({
+      userId: input.userId,
+      kind: "approval_required",
+      title: needsApproval
+        ? `${needsApproval} post${needsApproval === 1 ? "" : "s"} waiting for your approval`
+        : `${created.length} post${created.length === 1 ? "" : "s"} scheduled for publishing`,
+      body: needsApproval
+        ? "Nothing goes live until you approve it in the publishing queue."
+        : "The scheduler will publish these even if the browser is closed.",
+      severity: needsApproval ? "warning" : "info",
+      link: "/publishing",
+      dedupeKey: `publishing:created:${created.map((j) => String(j.id)).sort().join(",")}`,
+    });
   }
 
   logger.info({ count: created.length, userId: input.userId }, "publishing jobs created");

@@ -1,5 +1,4 @@
 import "dotenv/config";
-import crypto from "node:crypto";
 
 function req(name: string, fallback?: string): string {
   const v = process.env[name] ?? fallback;
@@ -7,6 +6,34 @@ function req(name: string, fallback?: string): string {
   return v;
 }
 const num = (name: string, d: number) => Number(process.env[name] ?? d);
+
+const isProd = process.env.NODE_ENV === "production";
+const DEV_JWT_FALLBACK = "dev-only-insecure-jwt-secret";
+
+/**
+ * Secrets must never silently fall back to something random or empty in production:
+ * a per-process random JWT secret invalidates every session on restart, and an empty
+ * encryption key silently stores provider credentials with no encryption at all.
+ * Fail loudly at boot instead of leaking or losing data later.
+ */
+function secret(name: string, devFallback: string): string {
+  const v = process.env[name];
+  if (v && v.length >= 16) return v;
+  if (isProd) throw new Error(`${name} must be set to at least 16 characters in production`);
+  return v || devFallback;
+}
+
+function encryptionKey(): string {
+  const v = process.env.CREDENTIAL_ENCRYPTION_KEY ?? "";
+  if (v) {
+    if (Buffer.from(v, "base64").length !== 32) {
+      throw new Error("CREDENTIAL_ENCRYPTION_KEY must be 32 bytes, base64 encoded (openssl rand -base64 32)");
+    }
+    return v;
+  }
+  if (isProd) throw new Error("CREDENTIAL_ENCRYPTION_KEY is required in production");
+  return ""; // crypto.ts refuses to encrypt/decrypt without it rather than storing plaintext
+}
 
 export const env = {
   nodeEnv: process.env.NODE_ENV ?? "development",
@@ -40,11 +67,14 @@ export const env = {
   youtubeApiKey: process.env.YOUTUBE_API_KEY ?? "",
   // URL import is opt-in only: the default pipeline requires an authorized original file.
   youtubeDownloadEnabled: (process.env.YOUTUBE_DOWNLOAD_ENABLED ?? "false") === "true",
-  jwtSecret: process.env.JWT_SECRET ?? crypto.randomBytes(16).toString("hex"),
+  jwtSecret: secret("JWT_SECRET", DEV_JWT_FALLBACK),
+
+  // Shared secret the worker/publisher (and Railway cron) present to internal endpoints.
+  workerToken: secret("WORKER_TOKEN", "dev-only-worker-token"),
 
   // 32-byte base64 master key for credential encryption. Generate:
   //   openssl rand -base64 32
-  credentialEncryptionKey: process.env.CREDENTIAL_ENCRYPTION_KEY ?? "",
+  credentialEncryptionKey: encryptionKey(),
   publisherLeaseSeconds: num("PUBLISHER_LEASE_SECONDS", 300),
   youtubeOauth: {
     clientId: process.env.YOUTUBE_CLIENT_ID ?? "",

@@ -2,6 +2,22 @@ import { supabaseAdmin } from "../config/supabase.js";
 import { storage } from "./storageService.js";
 import { notFound, forbidden, serverError, badRequest } from "../utils/errors.js";
 
+/** Keys that only affect rendering; they live on the render job, not on ac_clips. */
+const STYLE_KEYS = [
+  "caption_font", "caption_size", "caption_color", "caption_background",
+  "keyword_highlight_color", "caption_position", "crop_bias",
+] as const;
+
+export function splitStyleFields(patch: Record<string, unknown>) {
+  const styleFields: Record<string, unknown> = {};
+  const rest: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if ((STYLE_KEYS as readonly string[]).includes(key)) styleFields[key] = value;
+    else rest[key] = value;
+  }
+  return { styleFields, ...rest };
+}
+
 async function assertClipOwner(clipId: string, userId: string) {
   const { data, error } = await supabaseAdmin.from("ac_clips").select("*").eq("id", clipId).maybeSingle();
   if (error) throw serverError(error.message);
@@ -42,8 +58,16 @@ export async function updateClip(clipId: string, userId: string, patch: Record<s
   if (patch.start_seconds !== undefined && patch.end_seconds !== undefined) {
     if (Number(patch.end_seconds) <= Number(patch.start_seconds)) throw badRequest("end_seconds must be after start_seconds");
   }
+  // Style-only overrides (font, size, colour, crop bias…) are render inputs, not columns:
+  // persisting an unknown key would make PostgREST reject the whole update.
+  const { styleFields, ...columns } = splitStyleFields(patch);
+  const pending: Record<string, unknown> = { ...columns };
+  if (Object.keys(styleFields).length) {
+    pending.pending_style = styleFields;
+  }
+  if (!Object.keys(pending).length) return clip;
   const { data, error } = await supabaseAdmin
-    .from("ac_clips").update({ ...patch, updated_at: new Date().toISOString() })
+    .from("ac_clips").update({ ...pending, updated_at: new Date().toISOString() })
     .eq("id", clipId).eq("user_id", userId).select("*").single();
   if (error) throw serverError(error.message);
   return data ?? clip;

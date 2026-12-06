@@ -61,12 +61,31 @@ export const clipPatchSchema = z.object({
   end_seconds: z.number().min(0).optional(),
   aspect_ratio: z.enum(["9:16", "1:1", "16:9"]).optional(),
   caption_style: z.enum(["clean", "bold_keyword", "minimal", "large_social"]).optional(),
+  /** Caption styling the worker applies when burning subtitles in (see render_options). */
+  caption_font: z.enum(["Inter", "DejaVu Sans", "Roboto", "Montserrat", "System"]).optional(),
+  caption_size: z.number().int().min(28).max(120).optional(),
+  caption_color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use #RRGGBB").optional(),
+  caption_background: z.boolean().optional(),
+  keyword_highlight_color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use #RRGGBB").optional(),
+  caption_position: z.enum(["bottom", "middle", "top"]).optional(),
+  crop_bias: z.number().min(0).max(1).optional(),
 });
 
 export const renderSchema = z.object({
   start_seconds: z.number().min(0).optional(),
   end_seconds: z.number().min(0).optional(),
   aspect_ratio: z.enum(["9:16", "1:1", "16:9"]).optional(),
-  caption_style: z.enum(["clean", "bold_keyword", "minimal", "large_social"]).optional(),
   caption_text: z.string().max(5000).optional(),
+  caption_style: z.enum(["clean", "bold_keyword", "minimal", "large_social"]).optional(),
+  /** Caption styling the worker applies when burning subtitles in (see render_options). */
+  caption_font: z.enum(["Inter", "DejaVu Sans", "Roboto", "Montserrat", "System"]).optional(),
+  caption_size: z.number().int().min(28).max(120).optional(),
+  caption_color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use #RRGGBB").optional(),
+  caption_background: z.boolean().optional(),
+  keyword_highlight_color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use #RRGGBB").optional(),
+  caption_position: z.enum(["bottom", "middle", "top"]).optional(),
+  crop_bias: z.number().min(0).max(1).optional(),
+}).refine((r) => r.start_seconds === undefined || r.end_seconds === undefined || r.end_seconds > r.start_seconds, {
+  message: "end_seconds must be greater than start_seconds",
+  path: ["end_seconds"],
 });
