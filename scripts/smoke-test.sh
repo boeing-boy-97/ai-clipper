@@ -161,6 +161,12 @@ check "re-render rejects non-hex colour" "$(curl -s -X POST "${AUTH[@]}" "$API/a
 check "re-render rejects out-of-range crop bias" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/clips/00000000-0000-0000-0000-000000000000/render" \
   -d '{"crop_bias":4}' | jqf "['error']['code']")" "validation_error"
 
+echo "▶ Metadata suggestions"
+check "cannot suggest copy for another tenant's clip" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/publishing/suggest-metadata" \
+  -d '{"clip_id":"00000000-0000-0000-0000-000000000000"}' | jqf "['error']['code']")" "not_found"
+check "suggest-metadata validates the platform list" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/publishing/suggest-metadata" \
+  -d '{"clip_id":"00000000-0000-0000-0000-000000000000","platforms":["myspace"]}' | jqf "['error']['code']")" "validation_error"
+
 echo "▶ Removed stubs"
 check "drive connect is gone (404)" "$(curl -s -o /dev/null -w '%{http_code}' -X POST "${AUTH[@]}" "$API/api/v1/sources/drive/connect")" "404"
 

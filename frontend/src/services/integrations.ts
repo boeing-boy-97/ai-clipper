@@ -89,7 +89,20 @@ export type PublishingJob = {
   ac_clips?: { title: string | null };
 };
 
+export type MetadataSuggestion = {
+  source: "ai" | "fallback";
+  cached?: boolean;
+  youtube?: { title: string; description: string; hashtags: string[]; tags: string[] };
+  instagram?: { caption: string; hashtags: string[] };
+  tiktok?: { caption: string; hashtags: string[] };
+};
+
 export const publishingApi = {
+  /** Suggested per-platform copy. `source: "fallback"` means no AI key was available. */
+  suggestMetadata: (clip_id: string, platforms: ("youtube" | "instagram" | "tiktok")[], regenerate = false) =>
+    apiCall<MetadataSuggestion>("/publishing/suggest-metadata", {
+      method: "POST", body: JSON.stringify({ clip_id, platforms, regenerate }),
+    }),
   list: (params: { status?: string; platform?: string } = {}) => {
     const q = new URLSearchParams(params as Record<string, string>).toString();
     return apiCall<PublishingJob[]>(`/publishing/jobs${q ? `?${q}` : ""}`);

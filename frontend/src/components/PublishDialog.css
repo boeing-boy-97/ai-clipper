@@ -9,3 +9,12 @@
 @media (max-width: 520px) {
   .publish-grid { grid-template-columns: 1fr; }
 }
+
+.publish-suggest {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-3);
+  padding: var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md);
+  background: var(--surface-sunken); margin-bottom: var(--s-3);
+}
+.publish-suggest strong { display: block; font-size: var(--fs-sm); }
+.publish-suggest p { margin: 2px 0 0; font-size: var(--fs-xs); color: var(--text-muted); }
+.publish-suggest__actions { display: flex; align-items: center; gap: var(--s-2); flex: none; }

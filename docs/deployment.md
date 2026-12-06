@@ -6,14 +6,41 @@ Order matters: database → API → worker → frontend.
 Accounts: Supabase, Railway, Vercel, Cloudflare (R2), Upstash (optional), Groq **or** OpenAI,
 Google AI Studio (Gemini).
 
+## 0.1 Required secret rules (the API refuses to boot without these in production)
+
+| Variable | Rule | Why |
+|---|---|---|
+| `JWT_SECRET` | ≥ 16 chars | A random per-process fallback would invalidate every session on each restart and let instances disagree. |
+| `CREDENTIAL_ENCRYPTION_KEY` | base64 of **exactly** 32 bytes (`openssl rand -base64 32`) | Provider keys and OAuth tokens are encrypted with it. An empty default would silently store them unprotected. |
+| `WORKER_TOKEN` | random string | Shared secret the publisher tick presents; also used by `/publishing/tick`. |
+
+In development these fall back to clearly-named `dev-only-*` values. In production the process
+throws at startup with the variable name, so a misconfigured deploy fails fast instead of
+running degraded.
+
 ## 1. Database (already provisioned for you)
 The schema lives in the **`autoclipper`** Supabase project. It was applied as the migrations
 `ai_clipper_init` and `ai_clipper_rls_policies`. To rebuild elsewhere:
 
 ```bash
 psql "$DATABASE_URL" -f database/migrations/001_init.sql
-# then apply the RLS statements from the ai_clipper_rls_policies migration
+psql "$DATABASE_URL" -f database/migrations/002_integrations_publishing.sql
+psql "$DATABASE_URL" -f database/migrations/003_notifications_kinds.sql
+psql "$DATABASE_URL" -f database/migrations/004_user_settings.sql
 ```
+
+Migrations applied after the initial build (kept in sync with the live project):
+
+| Migration | Adds |
+|---|---|
+| `003_notifications_kinds.sql` | `ac_notifications.kind/dedupe_key/job_id`, dedupe unique index, `kind` check constraint |
+| `004_user_settings.sql` | `ac_user_settings` + RLS + backfill + create-on-signup trigger |
+| `003_platform_metrics_unique` | unique `(user_id, platform, external_post_id)` so metric upserts are idempotent |
+| `clip_pending_style` | `ac_clips.pending_style` jsonb for caption/framing overrides |
+| profile suspension | `ac_profiles.suspended_at/suspended_reason` + partial index |
+
+`database/policies/001_rls.sql` is **documentation, not executable SQL** — see
+`docs/audit.md` §2.3 for what that means for authorisation.
 
 Grab from Project Settings → API: `SUPABASE_URL`, anon key, **service_role** key.
 The bucket `ac-media` (private) is created by the migration.

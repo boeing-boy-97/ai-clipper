@@ -58,3 +58,53 @@ description for this clip. Return JSON: {"title": "...", "description": "..."}
 Transcript excerpt:
 {excerpt}
 """
+
+
+METADATA_SYSTEM = """You write social copy for short vertical videos.
+
+You receive one clip: its working title and the transcript of the clip.
+Write copy a human editor would be happy to publish unchanged.
+
+Rules:
+- The first line is the hook. It must work as a standalone sentence and must not be clickbait.
+- Never promise something the clip does not deliver.
+- No emoji spam, no "🔥🔥🔥", no "LIKE AND SUBSCRIBE", no invented statistics or quotes.
+- Hashtags: 3-8 specific, relevant tags. No generic tags like #viral #fyp #trending.
+- Write in the requested language. Output JSON only.
+"""
+
+METADATA_SCHEMA = """{
+  "youtube": {
+    "title": "<=100 chars, the hook plus the benefit",
+    "description": "2-4 short paragraphs, plain text, no markdown",
+    "hashtags": ["#specificTopic"],
+    "tags": ["search phrase", "another phrase"]
+  },
+  "instagram": {
+    "caption": "1-3 sentences, conversational, ends with a question or a single clear takeaway",
+    "hashtags": ["#specificTopic"]
+  },
+  "tiktok": {
+    "caption": "One punchy sentence, under 150 chars",
+    "hashtags": ["#specificTopic"]
+  }
+}"""
+
+
+def metadata_prompt(*, title: str, transcript: str, platforms: list[str],
+                    language: str, content_type: str) -> str:
+    return f"""\n{METADATA_SYSTEM}
+
+Content type: {content_type}
+Language for all copy: {language}
+Platforms to fill in: {', '.join(platforms)}
+Only include keys for those platforms; omit the others.
+
+Working title: {title}
+
+CLIP TRANSCRIPT:
+{transcript}
+
+Respond with JSON exactly in this shape:
+{METADATA_SCHEMA}
+"""

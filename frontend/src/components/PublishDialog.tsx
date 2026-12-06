@@ -27,6 +27,11 @@ export function PublishDialog({ clip, onClose, onCreated }: {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<number | null>(null);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestError, setSuggestError] = useState<string | null>(null);
+  const [suggestNote, setSuggestNote] = useState<string | null>(null);
+  const [usedAI, setUsedAI] = useState<boolean | null>(null);
+  const [platforms, setPlatforms] = useState<("youtube" | "instagram" | "tiktok")[]>(["youtube", "instagram"]);
 
   useEffect(() => {
     socialApi.list()
@@ -38,6 +43,34 @@ export function PublishDialog({ clip, onClose, onCreated }: {
       .catch((e) => setErr(e instanceof Error ? e.message : "Could not load accounts"))
       .finally(() => setLoading(false));
   }, []);
+
+  /** Ask the backend for platform-shaped copy for the accounts actually selected. */
+  async function suggest(regenerate = false) {
+    setSuggesting(true); setSuggestError(null); setSuggestNote(null);
+    try {
+      const wanted = Array.from(new Set(
+        accounts.filter((a) => selected.includes(a.id)).map((a) => a.platform as "youtube" | "instagram" | "tiktok"),
+      ));
+      const targets = wanted.filter((p) => ["youtube", "instagram", "tiktok"].includes(p));
+      const r = await publishingApi.suggestMetadata(clip.id, targets.length ? targets : ["youtube", "instagram"], regenerate);
+      setPlatforms(targets.length ? targets : ["youtube", "instagram"]);
+      setUsedAI(r.source === "ai");
+      setSuggestNote(
+        r.source === "ai"
+          ? "Suggested copy loaded — review it before publishing."
+          : "No AI key is configured, so this is your clip's own title and transcript. Edit it before publishing.",
+      );
+      // Prefer YouTube copy for the title, Instagram/TikTok for the caption.
+      const t = r.youtube?.title ?? r.instagram?.caption ?? r.tiktok?.caption ?? title;
+      const c = r.youtube?.description || r.instagram?.caption || r.tiktok?.caption || caption;
+      const tags = [...(r.youtube?.hashtags ?? []), ...(r.instagram?.hashtags ?? []), ...(r.tiktok?.hashtags ?? [])];
+      setTitle(t.slice(0, 100));
+      setCaption(c.slice(0, 2200));
+      setHashtags(Array.from(new Set(tags)).join(" "));
+    } catch (e) {
+      setSuggestError(e instanceof Error ? e.message : "Could not generate suggestions");
+    } finally { setSuggesting(false); }
+  }
 
   const scheduleInvalid = when === "schedule" && !scheduledAt;
   const canSubmit = selected.length > 0 && !busy && !scheduleInvalid && title.trim().length > 0;
@@ -54,7 +87,7 @@ export function PublishDialog({ clip, onClose, onCreated }: {
         metadata: {
           title,
           caption,
-          description: caption,
+          description: platforms.includes("instagram") && !platforms.includes("youtube") ? "" : caption,
           hashtags: hashtags.split(/[\s,]+/).filter(Boolean),
         },
       });
@@ -122,6 +155,23 @@ export function PublishDialog({ clip, onClose, onCreated }: {
               </ul>
             )}
           </div>
+
+          <div className="publish-suggest">
+            <div>
+              <strong>Copy</strong>
+              <p>Generate platform-shaped copy for the accounts you selected, then edit it.</p>
+            </div>
+            <div className="publish-suggest__actions">
+              {usedAI !== null && (
+                <Badge tone={usedAI ? "success" : "warning"}>{usedAI ? "AI written" : "From your clip"}</Badge>
+              )}
+              <Button size="sm" variant="secondary" onClick={() => suggest(false)} disabled={suggesting} loading={suggesting}>
+                {suggesting ? "Writing…" : "Suggest copy"}
+              </Button>
+            </div>
+          </div>
+          {suggestNote && <InlineNote>{suggestNote}</InlineNote>}
+          {suggestError && <InlineError>{suggestError}</InlineError>}
 
           <Field label="Title" htmlFor="pub-title" required hint="YouTube title; Instagram uses the caption.">
             <input id="pub-title" className="input" value={title} maxLength={100} onChange={(e) => setTitle(e.target.value)} />
