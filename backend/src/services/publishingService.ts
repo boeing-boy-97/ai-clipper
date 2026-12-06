@@ -160,7 +160,7 @@ export async function assertJobOwner(jobId: string, userId: string) {
     .from("ac_publishing_jobs").select("*").eq("id", jobId).maybeSingle();
   if (error) throw serverError(error.message);
   if (!data) throw notFound("Publishing job not found");
-  if (data.user_id !== userId) throw forbidden();
+  if (data.user_id !== userId) throw notFound("Publishing job not found");
   return data;
 }
 

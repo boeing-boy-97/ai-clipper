@@ -1,0 +1,37 @@
+.config-error {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: var(--s-6);
+  background: var(--bg-page);
+}
+.config-error__card {
+  width: 100%;
+  max-width: 520px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-md);
+  padding: var(--s-6);
+}
+.config-error__mark {
+  width: 40px; height: 40px; border-radius: var(--r-md);
+  display: grid; place-items: center;
+  background: var(--primary-soft); color: var(--primary);
+  font-size: 20px; margin-bottom: var(--s-4);
+}
+.config-error__title { margin: 0 0 var(--s-3); font-size: var(--fs-xl); color: var(--text); }
+.config-error__body { margin: 0 0 var(--s-5); color: var(--text-secondary); line-height: 1.6; }
+.config-error__fix {
+  border-top: 1px solid var(--border);
+  padding-top: var(--s-4);
+}
+.config-error__fix-title { margin: 0 0 var(--s-3); font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+.config-error__fix ul { margin: 0 0 var(--s-4); padding-left: var(--s-5); }
+.config-error__fix li { margin-bottom: 6px; color: var(--text-secondary); font-size: var(--fs-sm); }
+.config-error__fix code {
+  font-family: var(--font-mono); font-size: var(--fs-xs);
+  background: var(--bg-subtle); border: 1px solid var(--border);
+  border-radius: var(--r-sm); padding: 1px 5px;
+}
+.config-error__note { margin: 0; font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.6; }

@@ -146,7 +146,7 @@ export async function createWorkflow(userId: string, input: WorkflowInput) {
     const { data: project } = await supabaseAdmin
       .from("ac_projects").select("id, user_id").eq("id", input.projectId).maybeSingle();
     if (!project) throw notFound("Project not found");
-    if (project.user_id !== userId) throw forbidden();
+    if (project.user_id !== userId) throw notFound("Project not found");
   }
 
   const { data, error } = await supabaseAdmin

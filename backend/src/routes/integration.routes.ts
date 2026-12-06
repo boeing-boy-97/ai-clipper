@@ -7,7 +7,7 @@ import {
 } from "../services/credentialService.js";
 import { supabaseAdmin } from "../config/supabase.js";
 import { audit } from "../utils/audit.js";
-import { badRequest, forbidden, serverError } from "../utils/errors.js";
+import { badRequest, forbidden, notFound, serverError } from "../utils/errors.js";
 import { getOauthAppConfig } from "../services/oauthService.js";
 import { encryptSecret } from "../security/crypto.js";
 
@@ -155,7 +155,7 @@ async function assertCredentialAccess(id: string, userId: string, req: { user?: 
   const { data } = await supabaseAdmin
     .from("ac_provider_credentials").select("id, scope, owner_user_id").eq("id", id).maybeSingle();
   if (!data) throw badRequest("Credential not found");
-  if (data.scope === "user" && data.owner_user_id !== userId) throw forbidden();
+  if (data.scope === "user" && data.owner_user_id !== userId) throw notFound("Credential not found");
   if (data.scope === "platform_owner") {
     const { data: profile } = await supabaseAdmin.from("ac_profiles").select("role").eq("id", userId).maybeSingle();
     if (!["owner", "admin"].includes(profile?.role ?? "")) throw forbidden("Owner access required");

@@ -39,7 +39,7 @@ export async function createProcessJob(params: {
     .maybeSingle();
   if (sErr) throw serverError(sErr.message);
   if (!source) throw notFound("Media source not found");
-  if (source.user_id !== params.userId) throw forbidden();
+  if (source.user_id !== params.userId) throw notFound("Media source not found");
   if (source.project_id !== params.projectId) throw conflict("Source does not belong to this project");
 
   // Idempotency first: a double click (or a retried request) must return the job that is
@@ -117,7 +117,7 @@ export async function createRenderJob(params: {
   const { data: clip, error } = await supabaseAdmin.from("ac_clips").select("*").eq("id", params.clipId).maybeSingle();
   if (error) throw serverError(error.message);
   if (!clip) throw notFound("Clip not found");
-  if (clip.user_id !== params.userId) throw forbidden();
+  if (clip.user_id !== params.userId) throw notFound("Clip not found");
 
   const { data: job, error: jErr } = await supabaseAdmin
     .from("ac_jobs")
@@ -148,7 +148,7 @@ export async function getJob(jobId: string, userId: string) {
   const { data: job, error } = await supabaseAdmin.from("ac_jobs").select("*").eq("id", jobId).maybeSingle();
   if (error) throw serverError(error.message);
   if (!job) throw notFound("Job not found");
-  if (job.user_id !== userId) throw forbidden();
+  if (job.user_id !== userId) throw notFound("Job not found");
 
   const [{ count: clipCount }, { data: clips }] = await Promise.all([
     supabaseAdmin.from("ac_clips").select("id", { count: "exact", head: true }).eq("job_id", jobId),
@@ -161,7 +161,7 @@ export async function cancelJob(jobId: string, userId: string) {
   const { data: job, error } = await supabaseAdmin.from("ac_jobs").select("*").eq("id", jobId).maybeSingle();
   if (error) throw serverError(error.message);
   if (!job) throw notFound("Job not found");
-  if (job.user_id !== userId) throw forbidden();
+  if (job.user_id !== userId) throw notFound("Job not found");
   if (!["queued", "processing", "retrying"].includes(job.status)) throw conflict("Job already finished");
   await supabaseAdmin.from("ac_jobs").update({ status: "cancelled", message: "Cancelled by user", finished_at: new Date().toISOString() }).eq("id", jobId);
   return { id: jobId, status: "cancelled" };

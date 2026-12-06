@@ -10,7 +10,15 @@ export async function assertProjectOwner(projectId: string, userId: string) {
     .maybeSingle();
   if (error) throw serverError(error.message);
   if (!data) throw notFound("Project not found");
-  if (data.user_id !== userId) throw forbidden();
+  /**
+   * `not_found`, not `forbidden`, when the row belongs to someone else.
+   *
+   * The distinction is itself a disclosure: 403 says "this id exists", 404 says nothing. Combined
+   * with pagination-free UUIDs that is a slow enumeration oracle for how much data the platform
+   * holds and when new projects appear. The automation service already answered `not_found`; this
+   * makes the whole API consistent.
+   */
+  if (data.user_id !== userId) throw notFound("Project not found");
   return data;
 }
 

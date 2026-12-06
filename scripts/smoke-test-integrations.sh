@@ -97,7 +97,8 @@ JOBS2=$(curl -s -X POST "${UA[@]}" "$API/api/v1/publishing/jobs" \
 check "duplicate request creates no second job" "$(echo "$JOBS2" | jqf "['count']")" "0"
 
 echo "▶ Cross-tenant isolation on publishing"
-check "other user cannot read the job" "$(curl -s -H "Authorization: Bearer $OT" "$API/api/v1/publishing/jobs/$JID" | jqf "['error']['code']")" "forbidden"
+# not_found, not forbidden: the id must not be confirmed to exist for another tenant.
+check "other user cannot read the job" "$(curl -s -H "Authorization: Bearer $OT" "$API/api/v1/publishing/jobs/$JID" | jqf "['error']['code']")" "not_found"
 
 echo "▶ Approval + cancel lifecycle"
 check "approve moves to queued" "$(curl -s -X POST "${UA[@]}" "$API/api/v1/publishing/jobs/$JID/approve" -d '{}' | jqf "['data']['status']")" "queued"

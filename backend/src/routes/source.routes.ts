@@ -44,7 +44,7 @@ sourceRoutes.post("/complete-upload", async (req, res, next) => {
       .from("ac_media_sources").select("*").eq("id", body.source_id).maybeSingle();
     if (error) throw serverError(error.message);
     if (!source) throw notFound("Source not found");
-    if (source.user_id !== req.user!.id) throw forbidden();
+    if (source.user_id !== req.user!.id) throw notFound("Source not found");
 
     const stat = await storage.stat(source.object_key);
     if (!stat) throw badRequest("Uploaded file was not found in storage. Try uploading again.");
@@ -117,7 +117,7 @@ sourceRoutes.get("/:id", async (req, res, next) => {
     const { data, error } = await supabaseAdmin.from("ac_media_sources").select("*").eq("id", req.params.id).maybeSingle();
     if (error) throw serverError(error.message);
     if (!data) throw notFound("Source not found");
-    if (data.user_id !== req.user!.id) throw forbidden();
+    if (data.user_id !== req.user!.id) throw notFound("Source not found");
     res.json({ success: true, data });
   } catch (e) { next(e); }
 });

@@ -16,7 +16,7 @@ export async function assertAccountOwner(accountId: string, userId: string) {
     .from("ac_social_accounts").select("*").eq("id", accountId).maybeSingle();
   if (error) throw serverError(error.message);
   if (!data) throw notFound("Social account not found");
-  if (data.user_id !== userId) throw forbidden();
+  if (data.user_id !== userId) throw notFound("Social account not found");
   return data;
 }
 

@@ -5,8 +5,28 @@ import type { Clip, ClipSettings, Job, Project, Source } from "../types";
  *  - "live":  talks to the Express backend with the Supabase access token
  *  - "demo":  no backend configured → in-memory simulation so the whole flow is clickable
  */
+/**
+ * Demo mode is an explicit opt-in in a production build.
+ *
+ * It used to be implied by missing configuration, which meant a production deploy with an unset
+ * `VITE_SUPABASE_URL` silently ran the `localStorage` simulation: fabricated clips, fabricated
+ * "completed" jobs and fabricated success messages, presented to a real user as if the product had
+ * processed their video. For a product whose whole promise is honest publishing, that is the worst
+ * possible failure mode, so a misconfigured production build now says so instead.
+ *
+ * Development behaviour is unchanged (no backend configured ⇒ demo), and `VITE_ALLOW_DEMO=true`
+ * keeps the documented public-preview deployment working.
+ */
+const hasBackendConfig = Boolean(
+  import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY,
+);
+
 export const DEMO =
-  !import.meta.env.VITE_SUPABASE_URL || !import.meta.env.VITE_SUPABASE_ANON_KEY;
+  !hasBackendConfig &&
+  (!import.meta.env.PROD || import.meta.env.VITE_ALLOW_DEMO === "true");
+
+/** True when this is a production build that has no backend configured and no demo opt-in. */
+export const MISSING_CONFIG = import.meta.env.PROD && !hasBackendConfig && !DEMO;
 
 const BASE = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
 

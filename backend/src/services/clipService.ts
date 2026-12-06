@@ -22,7 +22,8 @@ async function assertClipOwner(clipId: string, userId: string) {
   const { data, error } = await supabaseAdmin.from("ac_clips").select("*").eq("id", clipId).maybeSingle();
   if (error) throw serverError(error.message);
   if (!data) throw notFound("Clip not found");
-  if (data.user_id !== userId) throw forbidden();
+  // Same reasoning as assertProjectOwner: do not confirm that another tenant's id exists.
+  if (data.user_id !== userId) throw notFound("Clip not found");
   return data;
 }
 

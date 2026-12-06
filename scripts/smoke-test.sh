@@ -120,10 +120,11 @@ curl -s -X POST "$SUPABASE_URL/auth/v1/admin/users" \
 TOKEN2=$(curl -s -X POST "$SUPABASE_URL/auth/v1/token?grant_type=password" \
   -H "apikey: $SUPABASE_ANON_KEY" -H 'content-type: application/json' \
   -d "{\"email\":\"$EMAIL2\",\"password\":\"$PW\"}" | jqf "['access_token']")
-check "other user cannot read project" "$(curl -s -H "Authorization: Bearer $TOKEN2" "$API/api/v1/projects/$PID" | jqf "['error']['code']")" "forbidden"
+# not_found, not forbidden: a 403 would confirm that another tenant's id exists.
+check "other user cannot read project" "$(curl -s -H "Authorization: Bearer $TOKEN2" "$API/api/v1/projects/$PID" | jqf "['error']['code']")" "not_found"
 # another tenant must never read the job; forbidden and not_found are both refusals
 JOB_CODE=$(curl -s -H "Authorization: Bearer $TOKEN2" "$API/api/v1/jobs/$JID" | jqf "['error']['code']")
-if [ "$JOB_CODE" = "forbidden" ] || [ "$JOB_CODE" = "not_found" ]; then
+if [ "$JOB_CODE" = "not_found" ]; then
   ok "other user cannot read job ($JOB_CODE)"
 else
   bad "other user cannot read job (got '$JOB_CODE')"
