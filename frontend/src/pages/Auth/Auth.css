@@ -45,3 +45,24 @@
 @media (max-width: 520px) {
   .auth__main { padding: var(--s-6) var(--s-4); justify-content: flex-start; }
 }
+
+/* Password visibility toggle */
+.input-wrap { position: relative; display: flex; align-items: center; }
+.input-wrap .input { width: 100%; }
+.input-toggle {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  padding: 4px 8px;
+  cursor: pointer;
+  border-radius: 6px;
+  line-height: 1;
+}
+.input-toggle:hover { color: var(--text); background: var(--bg-subtle, rgba(0,0,0,0.04)); }
+.input-toggle:focus-visible { outline: 2px solid var(--accent, #6366f1); outline-offset: 1px; }

@@ -30,10 +30,17 @@ def score_candidate(c: dict) -> tuple[float, dict]:
     used = {k: float(scores.get(k, 0)) for k in WEIGHTS}
     weight_sum = sum(w for k, w in WEIGHTS.items() if k in scores) or 1.0
     total = sum(used[k] * WEIGHTS[k] for k in WEIGHTS) / weight_sum
+    # Short clips are penalised because they rarely stand alone well.
     span = c["end"] - c["start"]
+    duration_factor = 1.0
     if span < 12:
-        total *= 0.85
-    detail = {**used, "duration_penalty": round(total / max(total, 0.01), 3), "final": round(total, 3)}
+        duration_factor = 0.85
+        total *= duration_factor
+    detail = {
+        **used,
+        "duration_factor": duration_factor,
+        "final": round(total, 3),
+    }
     return round(total, 3), detail
 
 

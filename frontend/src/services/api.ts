@@ -5,9 +5,21 @@ import type { Clip, ClipSettings, Job, Project, Source } from "../types";
  * Demo simulation is disabled so every operation uses the real backend, database, and worker.
  */
 export const DEMO = false;
-export const MISSING_CONFIG = false;
 
-const BASE = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
+const _API_BASE = import.meta.env.VITE_API_BASE_URL as string | undefined;
+
+/**
+ * True when a production build has no absolute backend URL configured. Without
+ * `VITE_API_BASE_URL` the client falls back to a relative `/api/v1`, which cannot reach a
+ * backend hosted on a different origin (e.g. Render) once deployed — so every request would
+ * fail silently. The ConfigError screen names the missing variable instead of showing a blank,
+ * broken app. In development a Vite proxy forwards `/api` to the local backend, so the guard
+ * is production-only to avoid blocking the dev workflow.
+ */
+export const MISSING_CONFIG =
+  import.meta.env.PROD && (_API_BASE === undefined || _API_BASE.trim() === "");
+
+const BASE = _API_BASE ?? "/api/v1";
 
 let tokenProvider: () => Promise<string | null> = async () => null;
 export function setTokenProvider(fn: () => Promise<string | null>) {

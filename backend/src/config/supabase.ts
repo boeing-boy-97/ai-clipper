@@ -111,14 +111,36 @@ async function resolveFirebaseUser(claims: FirebaseClaims): Promise<{ id: string
   return work;
 }
 
-/** Verifies either a Firebase ID token or a Supabase access token and returns `{ id, email }`, or null. */
+/**
+ * Verifies either a Firebase ID token or a Supabase access token and returns `{ id, email }`,
+ * or null.
+ *
+ * Every rejection reason is logged server-side (never the token itself) so an
+ * "Invalid or expired session" 401 is debuggable from the logs instead of a mystery. The
+ * client still only ever sees the generic message — these details are operational only.
+ */
 export async function getUserFromToken(token: string): Promise<{ id: string; email?: string } | null> {
   if (isFirebaseTokenIssuer(token)) {
     const claims = await verifyFirebaseIdToken(token);
-    if (!claims) return null;
-    return resolveFirebaseUser(claims);
+    if (!claims) {
+      logger.warn("auth: Firebase ID token presented but failed verification (expired, bad signature, or project/audience mismatch)");
+      return null;
+    }
+    const user = await resolveFirebaseUser(claims);
+    if (!user) {
+      logger.warn({ uid: claims.uid }, "auth: Firebase token verified but no Supabase user could be resolved/provisioned");
+    }
+    return user;
   }
+  // Not a Firebase token: treat it as a Supabase access token.
   const { data, error } = await supabaseAdmin.auth.getUser(token);
-  if (error || !data.user) return null;
+  if (error) {
+    logger.warn({ err: error.message }, "auth: Supabase access token rejected");
+    return null;
+  }
+  if (!data?.user) {
+    logger.warn("auth: Supabase access token presented but no user found");
+    return null;
+  }
   return { id: data.user.id, email: data.user.email };
 }
