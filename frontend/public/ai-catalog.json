@@ -1,0 +1,46 @@
+{
+  "$schema": "https://ai-catalog.dev/schema/v1.json",
+  "name": "ClipForge AI",
+  "version": "1.0.0",
+  "description": "Cloud AI video clipper that turns one long video into a month of vertical short-form content with captions and approved publishing.",
+  "url": "https://ai-clipper-lime.vercel.app",
+  "logo": null,
+  "agents": [
+    {
+      "name": "ClipForge Web App",
+      "description": "Browse the public landing page, sign in, and manage video clipping projects.",
+      "url": "https://ai-clipper-lime.vercel.app/",
+      "methods": ["GET"]
+    }
+  ],
+  "tools": [
+    {
+      "name": "Validate YouTube source",
+      "description": "Paste a YouTube URL to fetch its title, channel, duration and thumbnail for confirmation. Requires authentication.",
+      "endpoint": "/api/v1/youtube/validate",
+      "method": "POST",
+      "authenticated": true
+    },
+    {
+      "name": "List projects",
+      "description": "List the signed-in user's clipping projects. Requires authentication.",
+      "endpoint": "/api/v1/projects",
+      "method": "GET",
+      "authenticated": true
+    },
+    {
+      "name": "Create project",
+      "description": "Create a new clipping project with optional source URL and clip settings. Requires authentication.",
+      "endpoint": "/api/v1/projects",
+      "method": "POST",
+      "authenticated": true
+    },
+    {
+      "name": "Start from YouTube",
+      "description": "One-click path: import a YouTube URL, transcribe, score and start rendering clips. Requires authentication.",
+      "endpoint": "/api/v1/sources/youtube",
+      "method": "POST",
+      "authenticated": true
+    }
+  ]
+}

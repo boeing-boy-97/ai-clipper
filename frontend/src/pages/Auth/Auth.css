@@ -48,21 +48,25 @@
 
 /* Password visibility toggle */
 .input-wrap { position: relative; display: flex; align-items: center; }
-.input-wrap .input { width: 100%; }
+.input-wrap .input { width: 100%; padding-right: 48px; }
 .input-toggle {
   position: absolute;
-  right: 8px;
+  right: 4px;
   top: 50%;
   transform: translateY(-50%);
+  /* Meet the 24x24 px minimum touch target on mobile. */
+  min-width: 36px;
+  min-height: 28px;
+  padding: 2px 10px;
   border: none;
   background: transparent;
   color: var(--text-muted);
   font-size: var(--fs-xs);
   font-weight: 600;
-  padding: 4px 8px;
   cursor: pointer;
   border-radius: 6px;
   line-height: 1;
+  touch-action: manipulation;
 }
 .input-toggle:hover { color: var(--text); background: var(--bg-subtle, rgba(0,0,0,0.04)); }
-.input-toggle:focus-visible { outline: 2px solid var(--accent, #6366f1); outline-offset: 1px; }
+.input-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }

@@ -5,6 +5,7 @@ import { settingsApi } from "../../services/integrations";
 import { DEMO } from "../../services/api";
 import { Button } from "../forms/Button";
 import { NotificationBell } from "../navigation/NotificationBell";
+import { SkipLink } from "../feedback/SkipLink";
 import "./AppShell.css";
 
 type NavItem = { to: string; label: string; end?: boolean; adminOnly?: boolean };
@@ -60,6 +61,7 @@ export function AppShell({ children, email }: { children: React.ReactNode; email
 
   return (
     <div className="shell">
+      <SkipLink />
       {menuOpen && <div className="shell__scrim" onClick={() => setMenuOpen(false)} aria-hidden />}
       <aside className="sidebar" data-open={menuOpen || undefined}>
         <Link to="/overview" className="sidebar__brand">
@@ -114,7 +116,7 @@ export function AppShell({ children, email }: { children: React.ReactNode; email
             <NotificationBell />
           </div>
         </header>
-        <main className="content">{children}</main>
+        <main className="content" id="main-content">{children}</main>
       </div>
     </div>
   );

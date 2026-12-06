@@ -1,33 +1,75 @@
+import { lazy, Suspense, useEffect } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { useEffect } from "react";
-import { useAuth } from "./hooks/useAuth";
+import { useAuthContext } from "./auth/AuthContext";
+import { LazyAuthProvider } from "./auth/LazyAuthProvider";
 import { setUnauthorizedHandler } from "./services/api";
-import { signOut } from "./services/auth";
-import { AppShell } from "./components/layout/AppShell";
 import { LoadingBlock } from "./components/feedback/States";
+import { useSeo } from "./components/seo/Seo";
 import Landing from "./pages/Landing/Landing";
-import { Auth } from "./pages/Auth/Auth";
-import Overview from "./pages/Overview/Overview";
-import Dashboard from "./pages/Dashboard/Dashboard";
-import NewAutomation from "./pages/NewAutomation/NewAutomation";
-import ProjectDetail from "./pages/ProjectDetail/ProjectDetail";
-import Clips from "./pages/Clips/Clips";
-import VideoEditor from "./pages/VideoEditor/VideoEditor";
-import Publishing from "./pages/Publishing/Publishing";
-import Analytics from "./pages/Analytics/Analytics";
-import Automations from "./pages/Automations/Automations";
-import Usage from "./pages/Usage/Usage";
-import AiSettings from "./pages/AiSettings/AiSettings";
-import CalendarPage from "./pages/Calendar/Calendar";
-import SocialAccounts from "./pages/SocialAccounts/SocialAccounts";
-import ApiIntegrations from "./pages/ApiIntegrations/ApiIntegrations";
-import OwnerPanel from "./pages/OwnerPanel/OwnerPanel";
-import AccountSettings from "./pages/AccountSettings/AccountSettings";
+
+// All authenticated pages and the auth screen are loaded on demand. This keeps
+// Firebase, Supabase and the dashboard code out of the entry chunk so the public
+// landing page can paint immediately (no NO_FCP under throttled conditions).
+const Auth = lazy(() => import("./pages/Auth/Auth").then((m) => ({ default: m.Auth })));
+const AppLayout = lazy(() =>
+  import("./components/layout/AppLayout").then((m) => ({ default: m.AppLayout })),
+);
+const Overview = lazy(() => import("./pages/Overview/Overview").then((m) => ({ default: m.default })));
+const Dashboard = lazy(() => import("./pages/Dashboard/Dashboard").then((m) => ({ default: m.default })));
+const NewAutomation = lazy(() =>
+  import("./pages/NewAutomation/NewAutomation").then((m) => ({ default: m.default })),
+);
+const ProjectDetail = lazy(() =>
+  import("./pages/ProjectDetail/ProjectDetail").then((m) => ({ default: m.default })),
+);
+const Clips = lazy(() => import("./pages/Clips/Clips").then((m) => ({ default: m.default })));
+const VideoEditor = lazy(() =>
+  import("./pages/VideoEditor/VideoEditor").then((m) => ({ default: m.default })),
+);
+const Publishing = lazy(() =>
+  import("./pages/Publishing/Publishing").then((m) => ({ default: m.default })),
+);
+const Analytics = lazy(() => import("./pages/Analytics/Analytics").then((m) => ({ default: m.default })));
+const Automations = lazy(() =>
+  import("./pages/Automations/Automations").then((m) => ({ default: m.default })),
+);
+const Usage = lazy(() => import("./pages/Usage/Usage").then((m) => ({ default: m.default })));
+const AiSettings = lazy(() => import("./pages/AiSettings/AiSettings").then((m) => ({ default: m.default })));
+const CalendarPage = lazy(() =>
+  import("./pages/Calendar/Calendar").then((m) => ({ default: m.default })),
+);
+const SocialAccounts = lazy(() =>
+  import("./pages/SocialAccounts/SocialAccounts").then((m) => ({ default: m.default })),
+);
+const ApiIntegrations = lazy(() =>
+  import("./pages/ApiIntegrations/ApiIntegrations").then((m) => ({ default: m.default })),
+);
+const OwnerPanel = lazy(() => import("./pages/OwnerPanel/OwnerPanel").then((m) => ({ default: m.default })));
+const AccountSettings = lazy(() =>
+  import("./pages/AccountSettings/AccountSettings").then((m) => ({ default: m.default })),
+);
 
 const PUBLIC = ["/", "/login", "/signup"];
 
-export default function App() {
-  const { email, loading, setEmail } = useAuth();
+/** Route-level Suspense fallback so lazy chunks never produce a blank screen. */
+function PageFallback() {
+  return (
+    <div className="app-loading">
+      <LoadingBlock label="Loading…" />
+    </div>
+  );
+}
+
+/**
+ * Router-level shell. It sits above the auth provider so it can read the route
+ * and decide whether the Firebase auth chunk needs to load at all. The pure
+ * public landing page (`/`) never needs a session, so the ~475 KB Firebase chunk
+ * is skipped entirely there — keeping the landing page light and free of
+ * Firebase network activity. The global session-expiry handler is also wired
+ * here (it only fires for authenticated requests, so it is harmless on public
+ * pages).
+ */
+export default function Root() {
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -35,51 +77,127 @@ export default function App() {
   // even after the API client's forced-refresh retry, sign out and go straight to the
   // login screen. This means an expired/invalid session is recovered gracefully instead
   // of surfacing the raw "Invalid or expired session" error on every page.
+  // `signOut` is imported dynamically so the Firebase SDK stays out of the entry chunk.
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      void signOut().finally(() => navigate("/login", { replace: true }));
+      void import("./services/auth")
+        .then((m) => m.signOut())
+        .finally(() => navigate("/login", { replace: true }));
     });
     return () => setUnauthorizedHandler(() => {});
   }, [navigate]);
 
-  if (loading) {
-    return (
-      <div className="app-loading">
-        <LoadingBlock label="Loading workspace…" />
-      </div>
-    );
+  // Only load the auth/Firebase chunk when the route can need a session.
+  const authEnabled = location.pathname !== "/";
+
+  return (
+    <LazyAuthProvider enabled={authEnabled}>
+      <App />
+    </LazyAuthProvider>
+  );
+}
+
+function App() {
+  const { email, loading, setEmail } = useAuthContext();
+  const location = useLocation();
+
+  // Per-route SEO. The landing page is the indexable public surface; the auth
+  // screens and every dashboard route are noindex (a courtesy — auth is still
+  // enforced server-side regardless).
+  const SEO: Record<string, { title: string; description: string; noindex?: boolean }> = {
+    "/": {
+      title: "AI video clipper for short-form",
+      description:
+        "ClipForge AI turns one long video into a month of vertical shorts: transcription, moment scoring, captioned rendering and approved publishing to YouTube and Instagram.",
+    },
+    "/login": { title: "Sign in", description: "Sign in to your ClipForge AI workspace.", noindex: true },
+    "/signup": { title: "Create account", description: "Create your ClipForge AI workspace.", noindex: true },
+  };
+  const seo = SEO[location.pathname] ?? {
+    title: "Workspace",
+    description: "ClipForge AI workspace.",
+    noindex: true,
+  };
+  useSeo(seo);
+
+  const isPublic = PUBLIC.includes(location.pathname);
+
+  // Protected routes wait for the session. While the (lazily loaded) auth chunk
+  // is still initialising, show a loading state rather than flashing the login
+  // screen. Public routes are never gated on auth — they paint immediately.
+  if (!isPublic) {
+    if (loading) {
+      return (
+        <div className="app-loading">
+          <LoadingBlock label="Loading workspace…" />
+        </div>
+      );
+    }
+    if (!email) {
+      return <Navigate to="/login" replace />;
+    }
   }
 
-  if (!email && !PUBLIC.includes(location.pathname)) {
-    return <Navigate to="/login" replace />;
+  // Once the session resolves, send an already-authenticated user away from the
+  // public login/signup screens to the dashboard. This runs after paint, so it
+  // never delays first paint of the public pages.
+  if (!loading && email && (location.pathname === "/login" || location.pathname === "/signup")) {
+    return <Navigate to="/overview" replace />;
   }
-
-  const shell = (node: React.ReactNode) => <AppShell email={email}>{node}</AppShell>;
 
   return (
     <Routes>
       <Route path="/" element={<Landing />} />
-      <Route path="/login" element={<Auth mode="login" onAuth={setEmail} />} />
-      <Route path="/signup" element={<Auth mode="signup" onAuth={setEmail} />} />
+      <Route
+        path="/login"
+        element={
+          <Suspense fallback={<PageFallback />}>
+            <Auth mode="login" onAuth={setEmail} />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/signup"
+        element={
+          <Suspense fallback={<PageFallback />}>
+            <Auth mode="signup" onAuth={setEmail} />
+          </Suspense>
+        }
+      />
 
-      <Route path="/overview" element={shell(<Overview />)} />
-      <Route path="/dashboard" element={shell(<Dashboard />)} />
-      <Route path="/new" element={shell(<NewAutomation />)} />
-      <Route path="/automations" element={shell(<Automations />)} />
-      <Route path="/ai-settings" element={shell(<AiSettings />)} />
-      <Route path="/usage" element={shell(<Usage />)} />
-      <Route path="/projects/:id" element={shell(<ProjectDetail />)} />
-      <Route path="/clips" element={shell(<Clips />)} />
-      <Route path="/publishing" element={shell(<Publishing />)} />
-      <Route path="/calendar" element={shell(<CalendarPage />)} />
-      <Route path="/analytics" element={shell(<Analytics />)} />
-      <Route path="/social-accounts" element={shell(<SocialAccounts />)} />
-      <Route path="/integrations" element={shell(<ApiIntegrations />)} />
-      <Route path="/owner" element={shell(<OwnerPanel />)} />
-      <Route path="/settings" element={shell(<AccountSettings />)} />
+      <Route
+        element={
+          <Suspense fallback={<PageFallback />}>
+            <AppLayout />
+          </Suspense>
+        }
+      >
+        <Route path="/overview" element={<Overview />} />
+        <Route path="/dashboard" element={<Dashboard />} />
+        <Route path="/new" element={<NewAutomation />} />
+        <Route path="/automations" element={<Automations />} />
+        <Route path="/ai-settings" element={<AiSettings />} />
+        <Route path="/usage" element={<Usage />} />
+        <Route path="/projects/:id" element={<ProjectDetail />} />
+        <Route path="/clips" element={<Clips />} />
+        <Route path="/publishing" element={<Publishing />} />
+        <Route path="/calendar" element={<CalendarPage />} />
+        <Route path="/analytics" element={<Analytics />} />
+        <Route path="/social-accounts" element={<SocialAccounts />} />
+        <Route path="/integrations" element={<ApiIntegrations />} />
+        <Route path="/owner" element={<OwnerPanel />} />
+        <Route path="/settings" element={<AccountSettings />} />
+      </Route>
 
       {/* the editor is a full-screen dark workspace, outside the sidebar shell */}
-      <Route path="/editor/:clipId" element={<VideoEditor />} />
+      <Route
+        path="/editor/:clipId"
+        element={
+          <Suspense fallback={<PageFallback />}>
+            <VideoEditor />
+          </Suspense>
+        }
+      />
 
       <Route path="*" element={<Navigate to={email ? "/overview" : "/"} replace />} />
     </Routes>
