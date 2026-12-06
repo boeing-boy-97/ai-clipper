@@ -101,3 +101,32 @@ With no Supabase configuration the app runs in demo mode (`DEMO`): clip creation
 simulation and the editor are fully clickable from `localStorage`; analytics, publishing,
 calendar, social accounts, integrations and the owner panel show a "needs the live backend"
 notice instead of failing. This keeps the design reviewable without secrets.
+
+## Screenshots
+
+Captured with Playwright against the Vite dev server (1440×1000 desktop, 390×844 mobile).
+
+| Desktop | |
+| --- | --- |
+| Landing | `docs/screens/landing.png` |
+| Auth | `docs/screens/login.png` |
+| Overview | `docs/screens/overview.png` |
+| Projects | `docs/screens/projects.png` |
+| Create automation — source | `docs/screens/flow-0-preview.png` |
+| Create automation — settings | `docs/screens/flow-2-settings.png` |
+| Create automation — review | `docs/screens/flow-3-review.png` |
+| Project detail — clips | `docs/screens/flow-5-clips.png` |
+| Clips — table view | `docs/screens/flow-8-clips-table.png` |
+| Video editor (dark workspace) | `docs/screens/flow-6-editor.png` |
+| Publishing queue | `docs/screens/publishing.png` |
+| Content calendar | `docs/screens/calendar.png` |
+| Social accounts | `docs/screens/social.png` |
+| API integrations | `docs/screens/integrations.png` |
+| Owner control center | `docs/screens/owner.png` |
+| Account settings | `docs/screens/settings.png` |
+
+| Mobile | |
+| --- | --- |
+| Overview | `docs/screens/m-overview.png` |
+| Clips | `docs/screens/m-clips.png` |
+| Drawer navigation | `docs/screens/m-menu.png` |
