@@ -192,3 +192,73 @@ GET   /admin/audit-logs?limit=&action=
 
 Suspending a customer invalidates their profile cache immediately, so their very next request
 is refused with `forbidden` and a reason rather than waiting for the 5s cache to expire.
+
+## Automations
+
+A workflow is a reusable, pausable pipeline — not a one-off run. Each execution is a run with
+a checkpoint trail, so a failure is inspectable and a resumed run does not repeat paid AI work.
+
+```http
+POST   /automation                    # { name, project_id?, source_id?, settings?, target_account_ids?, mode }
+GET    /automation                    # list + last_run per workflow
+GET    /automation/:id                # workflow + 20 most recent runs
+PATCH  /automation/:id                # name, enabled, mode, settings, target_account_ids, source_id
+DELETE /automation/:id
+POST   /automation/:id/run            # 202 { run_id, job_id, status }
+POST   /automation/:id/pause
+POST   /automation/:id/resume
+POST   /automation/:id/cancel         # { run_id }
+GET    /automation/runs/:runId        # run + linked job + checkpoint
+```
+
+**Consent modes** map to two stored flags so the rule is auditable in the database:
+
+| `mode` | `auto_approve` | `auto_publish` | Behaviour |
+|---|---|---|---|
+| `manual` (default) | false | false | a human approves every post |
+| `bulk` | true | false | approve the batch once, then publish |
+| `auto` | true | true | publish without review, only to `target_account_ids` |
+
+Enforced rules (each covered by a smoke test):
+
+- `mode: auto` is refused unless at least one connected, publishing-enabled target account is selected.
+- A paused workflow cannot start a run (`conflict`).
+- Only one run per workflow at a time — two runs would double AI spend and render the same source twice.
+- Starting a run requires an attached source whose `import_status` is `ready`.
+- Any other tenant's workflow returns `not_found`, never `forbidden`, so ids cannot be enumerated.
+
+### Checkpoints
+
+`ac_jobs.checkpoint` and `ac_workflow_runs.checkpoint` record the furthest durable stage:
+
+```
+SOURCE_READY → MEDIA_INSPECTED → AUDIO_EXTRACTED → TRANSCRIPTION_COMPLETED →
+ANALYSIS_COMPLETED → CANDIDATES_SELECTED → CLIPS_RENDERED → CLIPS_VALIDATED →
+CLIPS_UPLOADED → PUBLISHING_QUEUED
+```
+
+On retry the worker skips every stage at or before the checkpoint and reuses the stored
+transcript, candidates and uploaded clips. Unknown checkpoint names are ignored rather than
+treated as progress, so a typo can never skip real work.
+
+## Usage
+
+```http
+GET /usage/records?limit=50
+```
+
+Returns the itemised rows the totals are summed from, plus this cycle's aggregate:
+
+```json
+{ "success": true, "data": {
+  "cycle_start": "2026-12-01T00:00:00.000Z",
+  "totals": { "clips_generated": 12, "minutes_processed": 84.5, "estimated_cost_usd": 0.0984 },
+  "records": [ { "id": "…", "job_id": "…", "minutes_processed": 21.3,
+                 "clips_generated": 5, "transcription_seconds": 1278,
+                 "render_seconds": 412.6, "estimated_cost_usd": 0.0328,
+                 "created_at": "…", "ac_projects": { "name": "Episode 42" } } ]
+} }
+```
+
+`estimated_cost_usd` is an internal estimate from source duration and clip count. It is
+labelled as an estimate everywhere it is shown; the provider invoice is authoritative.

@@ -17,13 +17,13 @@ Verification commands and their current results:
 
 | Suite | Result |
 |---|---|
-| `bash scripts/smoke-test.sh` | **45 passed, 0 failed** (live Supabase + local API; 39 checks, some run twice) |
+| `bash scripts/smoke-test.sh` | **57 passed, 0 failed** (live Supabase + local API) |
 | `bash scripts/smoke-test-integrations.sh` | **29 passed, 0 failed** |
-| `worker: python3 -m pytest tests` | **21 passed** |
+| `worker: python3 -m pytest tests` | **36 passed** |
 | `publisher: python3 -m pytest tests` | **11 passed** |
 | `backend: npm test` (node:test) | **6 passed** |
 | `tsc --noEmit` (backend, frontend) | clean |
-| Browser pass over 11 authenticated routes (+3 public) | **0 failing requests**, 0 console errors |
+| Browser pass over 13 authenticated routes (+3 public) | **0 failing requests**, 0 console errors |
 
 ---
 
@@ -112,6 +112,24 @@ requeue), publishing queue, measured system health, and the audit log. Suspensio
 in `authenticate` with immediate cache invalidation. Smoke-tested that a normal user gets `403`
 on every `/admin/*` route; the owner view was rendered in a real browser against real data.
 
+### 14b. Automations (reusable workflows) — IMPLEMENTED AND TESTED
+`ac_automation_workflows` and `ac_workflow_runs` existed in the schema with **zero code**
+behind them, so "Create automation" was a single-shot project action with no reusable or
+pausable definition. Now: durable workflows with three consent modes, run history, pause/
+resume, cancel, a one-run-at-a-time guard, and a `/automations` page. Guards are enforced by
+the API and covered by smoke tests (proved by test, not by the UI hiding a button).
+
+### 14c. Failure recovery / checkpoints — IMPLEMENTED BUT NOT TESTED (needs a live FFmpeg run)
+`pipeline/checkpoints.py` defines 10 ordered stages; the worker records them and **resumes at
+the last one**, reusing a stored transcript instead of paying for transcription twice. Unknown
+checkpoint names are rejected so a typo can never skip real work, and checkpoint writes never
+raise. Ordering and resume logic are unit-tested (7 tests). The end-to-end resume — kill a live
+render and watch it skip transcription — is **not** verified here: this sandbox has no FFmpeg.
+
+### 14d. Usage & billing — IMPLEMENTED AND TESTED
+`/usage` shows real quota meters and itemised per-run consumption from `ac_usage_records`.
+Cost is labelled an estimate everywhere it appears; no invoice figures are invented.
+
 ### 15. User settings — IMPLEMENTED AND TESTED
 Per-user defaults for AI providers, clip detection, captions, publishing mode, privacy and
 notifications, plus a real profile save (the old Save button only set React state). Every
@@ -119,8 +137,9 @@ column is validated at the API edge; an inverted min/max duration pair is reject
 stored row, not just the payload.
 
 ### 16. Security — IMPLEMENTED AND TESTED (fixes documented in `docs/audit.md`)
-Fixed this pass: cross-tenant OAuth metadata leak, unauthenticated token refresh across
-tenants, per-process random JWT secret, empty credential-encryption key, ASS caption
+Fixed in this pass: cross-tenant OAuth metadata leak, unauthenticated token refresh across
+tenants, **cross-tenant transcript leak in clip detail (segments were filtered by time range
+only)**, per-process random JWT secret, empty credential-encryption key, ASS caption
 injection, and a dead `501` endpoint pretending to be a feature. Boot-time secret validation
 now refuses to start production misconfigured. Smoke tests assert the cross-tenant refusals.
 RLS is enabled with 50 policies but is **not** the application boundary — documented in
@@ -153,6 +172,7 @@ steps are reviewed but unexecuted.
 | `003_notifications_kinds.sql` | `kind`, `dedupe_key`, `job_id`, dedupe unique index, `kind` check |
 | `004_user_settings.sql` | `ac_user_settings` + RLS + backfill + create-on-signup trigger |
 | `005_render_style_and_metrics.sql` | metrics unique key, `ac_clips.pending_style` |
+| `006_automation_checkpoints.sql` | `schedule_settings`, `ac_jobs.checkpoint` + `workflow_run_id`, due-publishing index |
 | profile suspension | `ac_profiles.suspended_at/suspended_reason` |
 | clip metadata | `ac_clips.metadata`, `metadata_generated_at` |
 | performance | 9 indexes across projects/clips/jobs/publishing/metrics |
