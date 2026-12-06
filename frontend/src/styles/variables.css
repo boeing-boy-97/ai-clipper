@@ -5,6 +5,7 @@
 :root {
   /* surfaces */
   --bg: #ffffff;
+  --bg-page: #f4f6f9;
   --bg-subtle: #f5f6f8;
   --surface: #ffffff;
   --surface-sunken: #f5f6f8;
