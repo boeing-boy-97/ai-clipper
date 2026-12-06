@@ -6,6 +6,7 @@ import { DEMO } from "../../services/api";
 import { Button } from "../forms/Button";
 import { NotificationBell } from "../navigation/NotificationBell";
 import { SkipLink } from "../feedback/SkipLink";
+import { Logo } from "../brand/Logo";
 import "./AppShell.css";
 
 type NavItem = { to: string; label: string; end?: boolean; adminOnly?: boolean };
@@ -65,8 +66,7 @@ export function AppShell({ children, email }: { children: React.ReactNode; email
       {menuOpen && <div className="shell__scrim" onClick={() => setMenuOpen(false)} aria-hidden />}
       <aside className="sidebar" data-open={menuOpen || undefined}>
         <Link to="/overview" className="sidebar__brand">
-          <span className="sidebar__mark" aria-hidden>◆</span>
-          <span>ClipForge</span>
+          <Logo size={28} />
         </Link>
 
         <nav className="sidebar__nav" aria-label="Main navigation">

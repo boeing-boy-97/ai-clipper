@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { StatusBadge } from "../../components/feedback/StatusBadge";
 import { SkipLink } from "../../components/feedback/SkipLink";
+import { Logo } from "../../components/brand/Logo";
 import "./Landing.css";
 
 const STEPS = [
@@ -23,7 +24,7 @@ export default function Landing() {
       <SkipLink />
       <header className="landing__nav">
         <Link to="/" className="landing__brand">
-          <span className="landing__mark" aria-hidden>◆</span> ClipForge<span className="landing__brand-ai">AI</span>
+          <Logo size={30} />
         </Link>
         <nav className="landing__nav-links" aria-label="Primary">
           <a href="#workflow">Workflow</a>
@@ -43,7 +44,7 @@ export default function Landing() {
             A month of short-form out.
           </h1>
           <p className="landing__lede">
-            ClipForgeAI is the production layer between your recordings and your channels:
+            ClipForge AI is the production layer between your recordings and your channels:
             transcription, moment detection, vertical rendering with captions, and scheduled
             publishing you approve before anything goes live.
           </p>
@@ -150,14 +151,14 @@ export default function Landing() {
         <p>
           A YouTube link identifies and previews a video — it is never a way around a creator's
           rights. Every YouTube job records an explicit rights attestation, and for client work we
-          recommend the upload path so you keep the original file. ClipForgeAI does not operate
+          recommend the upload path so you keep the original file. ClipForge AI does not operate
           downloader workarounds or browser automation for publishing.
         </p>
       </section>
       </main>
 
       <footer className="landing__footer">
-        <span>© {new Date().getFullYear()} ClipForgeAI</span>
+        <span>© {new Date().getFullYear()} ClipForge AI</span>
         <span className="landing__footer-links">
           <Link to="/login">Sign in</Link>
           <Link to="/signup">Create account</Link>
