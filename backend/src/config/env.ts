@@ -90,7 +90,15 @@ export const env = {
     appSecret: process.env.META_APP_SECRET ?? "",
     redirectUri: process.env.META_REDIRECT_URI ?? "",
   },
-  apiPublicUrl: process.env.API_PUBLIC_URL ?? "http://localhost:8080",
+  // Render injects RENDER_EXTERNAL_URL (e.g. https://ai-clipper-api.onrender.com);
+  // without this fallback OAuth callback URLs would be built against localhost
+  // whenever API_PUBLIC_URL is not set explicitly. Trailing slashes are stripped
+  // because callers interpolate `${apiPublicUrl}/api/v1/...`.
+  apiPublicUrl: (
+    process.env.API_PUBLIC_URL ||
+    process.env.RENDER_EXTERNAL_URL ||
+    "http://localhost:8080"
+  ).replace(/\/+$/, ""),
 
   maxUploadMb: num("MAX_UPLOAD_MB", 2048),
   maxVideoDuration: num("MAX_VIDEO_DURATION_SECONDS", 7200),
