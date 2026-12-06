@@ -38,7 +38,8 @@ export const env = {
 
   redisUrl: process.env.REDIS_URL ?? "",
   youtubeApiKey: process.env.YOUTUBE_API_KEY ?? "",
-  youtubeDownloadEnabled: (process.env.YOUTUBE_DOWNLOAD_ENABLED ?? "true") === "true",
+  // URL import is opt-in only: the default pipeline requires an authorized original file.
+  youtubeDownloadEnabled: (process.env.YOUTUBE_DOWNLOAD_ENABLED ?? "false") === "true",
   jwtSecret: process.env.JWT_SECRET ?? crypto.randomBytes(16).toString("hex"),
 
   // 32-byte base64 master key for credential encryption. Generate:

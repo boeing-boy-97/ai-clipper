@@ -1,0 +1,101 @@
+import { useState } from "react";
+import { NavLink, Link, useNavigate } from "react-router-dom";
+import { signOut } from "../../services/auth";
+import { DEMO } from "../../services/api";
+import { Button } from "../forms/Button";
+import "./AppShell.css";
+
+type NavGroup = { label: string; items: { to: string; label: string; end?: boolean }[] };
+
+const GROUPS: NavGroup[] = [
+  {
+    label: "Workspace",
+    items: [
+      { to: "/overview", label: "Overview" },
+      { to: "/dashboard", label: "Projects" },
+      { to: "/clips", label: "Clips" },
+      { to: "/new", label: "Create automation" },
+    ],
+  },
+  {
+    label: "Publish",
+    items: [
+      { to: "/publishing", label: "Publishing queue" },
+      { to: "/calendar", label: "Content calendar" },
+    ],
+  },
+  {
+    label: "Configuration",
+    items: [
+      { to: "/social-accounts", label: "Social accounts" },
+      { to: "/integrations", label: "API integrations" },
+      { to: "/owner", label: "Owner panel" },
+      { to: "/settings", label: "Account settings" },
+    ],
+  },
+];
+
+export function AppShell({ children, email }: { children: React.ReactNode; email?: string | null }) {
+  const navigate = useNavigate();
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  return (
+    <div className="shell">
+      {menuOpen && <div className="shell__scrim" onClick={() => setMenuOpen(false)} aria-hidden />}
+      <aside className="sidebar" data-open={menuOpen || undefined}>
+        <Link to="/overview" className="sidebar__brand">
+          <span className="sidebar__mark" aria-hidden>◆</span>
+          <span>ClipForge</span>
+        </Link>
+
+        <nav className="sidebar__nav" aria-label="Main navigation">
+          {GROUPS.map((group) => (
+            <div className="nav-group" key={group.label}>
+              <div className="nav-group__label">{group.label}</div>
+              <div className="nav-group__items">
+                {group.items.map((item) => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.end}
+                    onClick={() => setMenuOpen(false)}
+                    className={({ isActive }) => `nav-item ${isActive ? "nav-item--active" : ""}`}
+                  >
+                    {item.label}
+                  </NavLink>
+                ))}
+              </div>
+            </div>
+          ))}
+        </nav>
+
+        <div className="sidebar__footer">
+          {DEMO && (
+            <div className="sidebar__demo" role="note">
+              Demo mode — connect Supabase to enable live data
+            </div>
+          )}
+          <div className="sidebar__user">
+            <div className="sidebar__avatar" aria-hidden>{(email ?? "?").slice(0, 1).toUpperCase()}</div>
+            <div className="sidebar__email truncate" title={email ?? ""}>{email ?? "Not signed in"}</div>
+          </div>
+          <Button variant="ghost" size="sm" block onClick={async () => { await signOut(); navigate("/"); }}>
+            Sign out
+          </Button>
+        </div>
+      </aside>
+
+      <div className="shell__main">
+        <header className="topbar">
+          <button className="topbar__menu" onClick={() => setMenuOpen((v) => !v)} aria-label="Toggle navigation" type="button">
+            ☰
+          </button>
+          <div className="topbar__right">
+            <span className="topbar__email truncate">{email ?? "Not signed in"}</span>
+          </div>
+        </header>
+        <main className="content">{children}</main>
+      </div>
+    </div>
+  );
+}

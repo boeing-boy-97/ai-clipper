@@ -1,0 +1,39 @@
+.auth { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 100vh; background: var(--surface); }
+@media (max-width: 900px) { .auth { grid-template-columns: 1fr; } .auth__aside { display: none; } }
+
+.auth__aside {
+  background: var(--bg-subtle);
+  border-right: 1px solid var(--border);
+  padding: var(--s-8) var(--s-8) var(--s-6);
+  display: flex; flex-direction: column; gap: var(--s-8);
+}
+.auth__brand { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
+.auth__brand-ai { color: var(--primary); font-weight: 700; }
+.auth__mark { color: var(--primary); margin-right: 6px; }
+.auth__pitch { max-width: 420px; display: flex; flex-direction: column; gap: var(--s-5); }
+.auth__pitch h2 { font-size: var(--fs-2xl); line-height: 1.25; letter-spacing: -0.02em; font-weight: 620; }
+.auth__points { display: flex; flex-direction: column; gap: var(--s-3); }
+.auth__points li {
+  position: relative; padding-left: var(--s-5);
+  font-size: var(--fs-sm); color: var(--text-secondary); line-height: 1.55;
+}
+.auth__points li::before {
+  content: ""; position: absolute; left: 2px; top: 7px;
+  width: 6px; height: 6px; border-radius: 50%; background: var(--primary);
+}
+.auth__legal { font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.6; }
+
+.auth__main {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: var(--s-8) var(--s-5); gap: var(--s-5);
+}
+.auth__card { width: 100%; max-width: 400px; }
+.auth__title { font-size: var(--fs-xl); font-weight: 640; letter-spacing: -0.02em; margin: 0 0 4px; }
+.auth__sub { margin: 0 0 var(--s-6); font-size: var(--fs-sm); color: var(--text-muted); }
+.auth__form { display: flex; flex-direction: column; gap: var(--s-4); }
+.auth__switch { margin: var(--s-5) 0 0; font-size: var(--fs-sm); color: var(--text-muted); }
+.auth__foot { font-size: var(--fs-xs); color: var(--text-muted); text-align: center; max-width: 400px; margin: 0; }
+
+@media (max-width: 520px) {
+  .auth__main { padding: var(--s-6) var(--s-4); justify-content: flex-start; }
+}

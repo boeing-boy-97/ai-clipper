@@ -1,0 +1,11 @@
+.publish-form { display: flex; flex-direction: column; gap: var(--s-4); }
+.publish-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); }
+.publish-accounts { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.publish-accounts li { list-style: none; }
+.publish-accounts .checkbox-row { align-items: center; }
+.publish-done { display: flex; flex-direction: column; gap: var(--s-3); align-items: flex-start; }
+.publish-done p { margin: 0; font-size: var(--fs-sm); color: var(--text-secondary); line-height: 1.6; }
+
+@media (max-width: 520px) {
+  .publish-grid { grid-template-columns: 1fr; }
+}

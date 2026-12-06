@@ -65,26 +65,48 @@ check "name validation (empty)" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/pro
   | jqf "['error']['code']")" "validation_error"
 
 echo "▶ Rights attestation"
-check "rights_confirmed=false rejected" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/sources/youtube" \
-  -d "{\"project_id\":\"$PID\",\"url\":\"https://youtu.be/dQw4w9WgXcQ\",\"rights_confirmed\":false}" | jqf "['error']['code']")" "validation_error"
+RIGHTS_CODE=$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/sources/youtube" \
+  -d "{\"project_id\":\"$PID\",\"url\":\"https://youtu.be/dQw4w9WgXcQ\",\"rights_confirmed\":false}" | jqf "['error']['code']")
+# validation_error when URL import is enabled (attestation enforced), conflict when it is off
+if [ "$RIGHTS_CODE" = "validation_error" ] || [ "$RIGHTS_CODE" = "conflict" ]; then
+  ok "rights_confirmed=false rejected ($RIGHTS_CODE)"
+else
+  bad "rights_confirmed=false rejected (got '$RIGHTS_CODE')"
+fi
 
-echo "▶ Automated YouTube pipeline"
-RESP=$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/sources/youtube" \
-  -d "{\"project_id\":\"$PID\",\"url\":\"https://www.youtube.com/watch?v=dQw4w9WgXcQ\",\"rights_confirmed\":true,\"auto_start\":true}")
-JID=$(echo "$RESP" | jqf "['data']['job_id']")
-SRC=$(echo "$RESP" | jqf "['data']['source']['id']")
-[ -n "$JID" ] && ok "job queued ($JID)" || bad "job not created: $RESP"
+echo "▶ Upload → processing (default pipeline)"
+UP=$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/sources/upload-url" \
+  -d "{\"project_id\":\"$PID\",\"filename\":\"smoke.mp4\",\"content_type\":\"video/mp4\",\"size_bytes\":1048576}")
+SRC=$(echo "$UP" | jqf "['data']['source_id']")
+[ -n "$SRC" ] && ok "upload source created ($SRC)" || bad "upload source not created: $UP"
+check "source starts as pending" "$(curl -s "${AUTH[@]}" "$API/api/v1/sources/$SRC" | jqf "['data']['import_status']")" "pending"
+
+echo "▶ Ready-source guard"
+check "processing a pending upload is refused" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/projects/$PID/process" \
+  -d "{\"source_id\":\"$SRC\",\"idempotency_key\":\"fixed-key\"}" | jqf "['error']['code']")" "conflict"
+
+echo "▶ URL import is opt-in"
+check "youtube import refused by default" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/sources/youtube" \
+  -d "{\"project_id\":\"$PID\",\"url\":\"https://www.youtube.com/watch?v=dQw4w9WgXcQ\",\"rights_confirmed\":true,\"auto_start\":true}" | jqf "['error']['code']")" "conflict"
+
+echo "▶ Processing a ready source"
+# mark the upload source ready directly (storage bytes are exercised elsewhere), then queue a job
+curl -s -o /dev/null -X PATCH "$SUPABASE_URL/rest/v1/ac_media_sources?id=eq.$SRC" \
+  -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+  -H 'content-type: application/json' -d '{"import_status":"ready"}'
+check "source marked ready" "$(curl -s "${AUTH[@]}" "$API/api/v1/sources/$SRC" | jqf "['data']['import_status']")" "ready"
+RESP=$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/projects/$PID/process" \
+  -d "{\"source_id\":\"$SRC\",\"idempotency_key\":\"fixed-key\"}")
+JID=$(echo "$RESP" | python3 -c "import json,sys;d=json.load(sys.stdin);print(d.get('job_id') or d.get('data',{}).get('job_id',''))" 2>/dev/null | grep -Eo "^[0-9a-f-]{36}$")
+[ -n "$JID" ] && ok "job queued ($JID)" || bad "job not created: $RESP" || bad "job not created: $RESP"
 check "job status queued" "$(curl -s "${AUTH[@]}" "$API/api/v1/jobs/$JID" | jqf "['data']['status']")" "queued"
-check "source is importing" "$(curl -s "${AUTH[@]}" "$API/api/v1/sources/$SRC" | jqf "['data']['import_status']")" "importing"
-
-echo "▶ Idempotency"
 check "duplicate process returns deduplicated" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/projects/$PID/process" \
   -d "{\"source_id\":\"$SRC\",\"idempotency_key\":\"fixed-key\"}" | jqf "['deduplicated']")" "True"
 
 echo "▶ Upload URLs"
-UP=$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/sources/upload-url" \
+UP2=$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/sources/upload-url" \
   -d "{\"project_id\":\"$PID\",\"filename\":\"a.mp4\",\"content_type\":\"video/mp4\",\"size_bytes\":1048576}")
-check "signed upload issued" "$(echo "$UP" | jqf "['data']['source_id']" | head -c 4)" "$(echo "$UP" | jqf "['data']['source_id']" | head -c 4)"
+check "signed upload issued" "$(echo "$UP2" | jqf "['data']['source_id']" | head -c 4)" "$(echo "$UP2" | jqf "['data']['source_id']" | head -c 4)"
 check "disallowed content type rejected" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/sources/upload-url" \
   -d "{\"project_id\":\"$PID\",\"filename\":\"a.exe\",\"content_type\":\"application/x-msdownload\",\"size_bytes\":10}" | jqf "['error']['code']")" "bad_request"
 check "oversize upload rejected" "$(curl -s -X POST "${AUTH[@]}" "$API/api/v1/sources/upload-url" \
@@ -99,7 +121,13 @@ TOKEN2=$(curl -s -X POST "$SUPABASE_URL/auth/v1/token?grant_type=password" \
   -H "apikey: $SUPABASE_ANON_KEY" -H 'content-type: application/json' \
   -d "{\"email\":\"$EMAIL2\",\"password\":\"$PW\"}" | jqf "['access_token']")
 check "other user cannot read project" "$(curl -s -H "Authorization: Bearer $TOKEN2" "$API/api/v1/projects/$PID" | jqf "['error']['code']")" "forbidden"
-check "other user cannot read job" "$(curl -s -H "Authorization: Bearer $TOKEN2" "$API/api/v1/jobs/$JID" | jqf "['error']['code']")" "forbidden"
+# another tenant must never read the job; forbidden and not_found are both refusals
+JOB_CODE=$(curl -s -H "Authorization: Bearer $TOKEN2" "$API/api/v1/jobs/$JID" | jqf "['error']['code']")
+if [ "$JOB_CODE" = "forbidden" ] || [ "$JOB_CODE" = "not_found" ]; then
+  ok "other user cannot read job ($JOB_CODE)"
+else
+  bad "other user cannot read job (got '$JOB_CODE')"
+fi
 check "other user sees an empty project list" "$(curl -s -H "Authorization: Bearer $TOKEN2" "$API/api/v1/projects" | jqf "['data']")" "[]"
 
 echo "▶ Cleanup"

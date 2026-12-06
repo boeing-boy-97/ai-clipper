@@ -1,50 +1,63 @@
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useAuth } from "./hooks/useAuth";
-import { Layout } from "./components/Layout";
-import Landing from "./pages/Landing";
-import Login from "./pages/Login";
-import Signup from "./pages/Signup";
-import Dashboard from "./pages/Dashboard";
-import NewProject from "./pages/NewProject";
-import ProjectDetails from "./pages/ProjectDetails";
-import Settings from "./pages/Settings";
-import Overview from "./pages/Overview";
-import SocialAccounts from "./pages/SocialAccounts";
-import ApiIntegrations from "./pages/ApiIntegrations";
-import PublishingQueue from "./pages/PublishingQueue";
-import Calendar from "./pages/Calendar";
-import OwnerControlCenter from "./pages/OwnerControlCenter";
+import { AppShell } from "./components/layout/AppShell";
+import { LoadingBlock } from "./components/feedback/States";
+import Landing from "./pages/Landing/Landing";
+import { Auth } from "./pages/Auth/Auth";
+import Overview from "./pages/Overview/Overview";
+import Dashboard from "./pages/Dashboard/Dashboard";
+import NewAutomation from "./pages/NewAutomation/NewAutomation";
+import ProjectDetail from "./pages/ProjectDetail/ProjectDetail";
+import Clips from "./pages/Clips/Clips";
+import VideoEditor from "./pages/VideoEditor/VideoEditor";
+import Publishing from "./pages/Publishing/Publishing";
+import CalendarPage from "./pages/Calendar/Calendar";
+import SocialAccounts from "./pages/SocialAccounts/SocialAccounts";
+import ApiIntegrations from "./pages/ApiIntegrations/ApiIntegrations";
+import OwnerPanel from "./pages/OwnerPanel/OwnerPanel";
+import AccountSettings from "./pages/AccountSettings/AccountSettings";
+
+const PUBLIC = ["/", "/login", "/signup"];
 
 export default function App() {
   const { email, loading, setEmail } = useAuth();
   const location = useLocation();
 
   if (loading) {
-    return <div style={{ display: "grid", placeItems: "center", height: "100vh", color: "var(--muted)" }}>Loading…</div>;
+    return (
+      <div className="app-loading">
+        <LoadingBlock label="Loading workspace…" />
+      </div>
+    );
   }
 
-  const publicRoutes = ["/", "/login", "/signup"];
-  if (!email && !publicRoutes.includes(location.pathname)) {
+  if (!email && !PUBLIC.includes(location.pathname)) {
     return <Navigate to="/login" replace />;
   }
 
-  const shell = (node: React.ReactNode) => <Layout email={email}>{node}</Layout>;
+  const shell = (node: React.ReactNode) => <AppShell email={email}>{node}</AppShell>;
 
   return (
     <Routes>
       <Route path="/" element={<Landing />} />
-      <Route path="/login" element={<Login onAuth={setEmail} />} />
-      <Route path="/signup" element={<Signup onAuth={setEmail} />} />
+      <Route path="/login" element={<Auth mode="login" onAuth={setEmail} />} />
+      <Route path="/signup" element={<Auth mode="signup" onAuth={setEmail} />} />
+
       <Route path="/overview" element={shell(<Overview />)} />
       <Route path="/dashboard" element={shell(<Dashboard />)} />
-      <Route path="/publishing" element={shell(<PublishingQueue />)} />
-      <Route path="/calendar" element={shell(<Calendar />)} />
+      <Route path="/new" element={shell(<NewAutomation />)} />
+      <Route path="/projects/:id" element={shell(<ProjectDetail />)} />
+      <Route path="/clips" element={shell(<Clips />)} />
+      <Route path="/publishing" element={shell(<Publishing />)} />
+      <Route path="/calendar" element={shell(<CalendarPage />)} />
       <Route path="/social-accounts" element={shell(<SocialAccounts />)} />
       <Route path="/integrations" element={shell(<ApiIntegrations />)} />
-      <Route path="/owner" element={shell(<OwnerControlCenter />)} />
-      <Route path="/new" element={shell(<NewProject />)} />
-      <Route path="/projects/:id" element={shell(<ProjectDetails />)} />
-      <Route path="/settings" element={shell(<Settings />)} />
+      <Route path="/owner" element={shell(<OwnerPanel />)} />
+      <Route path="/settings" element={shell(<AccountSettings />)} />
+
+      {/* the editor is a full-screen dark workspace, outside the sidebar shell */}
+      <Route path="/editor/:clipId" element={<VideoEditor />} />
+
       <Route path="*" element={<Navigate to={email ? "/overview" : "/"} replace />} />
     </Routes>
   );

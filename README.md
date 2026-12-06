@@ -5,7 +5,7 @@ moments, cuts them to vertical clips with burned-in captions, and serves them (p
 in a dashboard.
 
 This repo is a working, deployable monorepo — not a mock. It has been verified end-to-end:
-**24/24 API tests pass against a live Supabase project**, **11/11 worker unit tests pass**,
+**28/28 API tests + 29/29 integration tests pass against a live Supabase project**, **11/11 worker and 11/11 publisher unit tests pass**,
 and **FFmpeg rendering has been run for 9:16, 1:1 and 16:9 with subtitles**.
 
 ---
@@ -160,10 +160,28 @@ uploads or licensed content. For client work prefer the upload path. To disable 
 ## Verification (run the suites yourself)
 
 ```bash
-bash scripts/smoke-test.sh              # 24 API checks   (pipeline, auth, ownership)
+bash scripts/smoke-test.sh              # 28 API checks   (upload pipeline, auth, ownership)
 bash scripts/smoke-test-integrations.sh # 29 API checks   (roles, keys, OAuth, publishing)
 python -m pytest worker/tests -q        # 11 unit tests
 python -m pytest publisher/tests -q     # 11 unit tests (incl. crypto interop)
+```
+
+## Interface
+
+The dashboard is deliberately built like production software, not like an AI demo: light surfaces,
+charcoal type, one restrained blue accent, dense tables, and a dark workspace only inside the video
+editor. Tokens, component library, per-feature CSS layout and the page inventory are documented in
+[`docs/frontend-design.md`](docs/frontend-design.md).
+
+```
+/                 Landing            /clips            AI clips (filters, grid/table)
+/login /signup    Auth               /editor/:id       Video editor (dark workspace)
+/overview         Workspace health   /publishing       Approval queue + scheduling
+/dashboard        Projects           /calendar         Month grid
+/new              Create automation  /social-accounts  Connection panels
+/projects/:id     Project detail     /integrations     Provider keys
+                                     /owner            OAuth apps + policy
+                                     /settings         Account + usage
 ```
 
 ## Docs

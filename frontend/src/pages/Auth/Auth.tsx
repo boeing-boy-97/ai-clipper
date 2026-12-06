@@ -1,0 +1,121 @@
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { signIn, signUp } from "../../services/auth";
+import { DEMO } from "../../services/api";
+import { Button } from "../../components/forms/Button";
+import { Field } from "../../components/forms/Field";
+import { InlineError, InlineNote } from "../../components/feedback/States";
+import "./Auth.css";
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (email: string) => void }) {
+  const nav = useNavigate();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const isSignup = mode === "signup";
+  const emailErr = touched.email && !EMAIL.test(email) ? "Enter a valid email address." : null;
+  const passErr = touched.password && password.length < 8 ? "Use at least 8 characters." : null;
+  const confirmErr = isSignup && touched.confirm && confirm !== password ? "Passwords do not match." : null;
+  const valid = EMAIL.test(email) && password.length >= 8 && (!isSignup || (confirm === password && name.trim().length > 0));
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setTouched({ email: true, password: true, confirm: true });
+    if (!valid) return;
+    setBusy(true); setErr(null);
+    try {
+      if (isSignup) await signUp(email, password, name);
+      else await signIn(email, password);
+      onAuth?.(email);
+      nav("/overview");
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not complete sign-in");
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="auth">
+      <aside className="auth__aside">
+        <Link to="/" className="auth__brand">
+          <span className="auth__mark" aria-hidden>◆</span> ClipForge<span className="auth__brand-ai">AI</span>
+        </Link>
+        <div className="auth__pitch">
+          <h2>Turn long videos into a month of short-form content.</h2>
+          <ul className="auth__points">
+            <li>Import once, get scored clips with burned-in captions.</li>
+            <li>Every clip carries a transcript-backed title and caption.</li>
+            <li>Publish to YouTube and Instagram through official APIs, with manual approval.</li>
+          </ul>
+          <p className="auth__legal">
+            Only process media you own or are licensed to republish. Every YouTube job records an
+            explicit rights confirmation.
+          </p>
+        </div>
+      </aside>
+
+      <main className="auth__main">
+        <div className="auth__card">
+          <h1 className="auth__title">{isSignup ? "Create your workspace" : "Sign in"}</h1>
+          <p className="auth__sub">
+            {isSignup ? "Start with the free plan — no card required." : "Welcome back. Your projects and queue are waiting."}
+          </p>
+
+          <form className="auth__form" onSubmit={submit} noValidate>
+            {isSignup && (
+              <Field label="Full name" htmlFor="auth-name" required
+                error={touched.confirm && !name.trim() ? "Tell us your name." : null}>
+                <input id="auth-name" className="input" value={name} autoComplete="name"
+                  onChange={(e) => setName(e.target.value)} onBlur={() => setTouched((t) => ({ ...t, confirm: true }))} />
+              </Field>
+            )}
+            <Field label="Work email" htmlFor="auth-email" required error={emailErr}>
+              <input id="auth-email" className="input" type="email" autoComplete="email" value={email}
+                onChange={(e) => setEmail(e.target.value)} onBlur={() => setTouched((t) => ({ ...t, email: true }))}
+                placeholder="you@studio.com" />
+            </Field>
+            <Field label="Password" htmlFor="auth-pass" required error={passErr}
+              hint={isSignup ? "At least 8 characters." : undefined}>
+              <input id="auth-pass" className="input" type="password" autoComplete={isSignup ? "new-password" : "current-password"}
+                value={password} onChange={(e) => setPassword(e.target.value)} onBlur={() => setTouched((t) => ({ ...t, password: true }))} />
+            </Field>
+            {isSignup && (
+              <Field label="Confirm password" htmlFor="auth-confirm" required error={confirmErr}>
+                <input id="auth-confirm" className="input" type="password" autoComplete="new-password" value={confirm}
+                  onChange={(e) => setConfirm(e.target.value)} onBlur={() => setTouched((t) => ({ ...t, confirm: true }))} />
+              </Field>
+            )}
+
+            <InlineError>{err}</InlineError>
+            <Button type="submit" variant="primary" block loading={busy} disabled={busy}>
+              {busy ? "Please wait…" : isSignup ? "Create account" : "Sign in"}
+            </Button>
+          </form>
+
+          {DEMO && (
+            <div className="mt-3">
+              <InlineNote>
+                Demo mode: the backend is not configured, so sign-in accepts any email and data is
+                simulated locally.
+              </InlineNote>
+            </div>
+          )}
+
+          <p className="auth__switch">
+            {isSignup ? "Already have an account? " : "New to ClipForge? "}
+            <Link to={isSignup ? "/login" : "/signup"}>{isSignup ? "Sign in" : "Create an account"}</Link>
+          </p>
+        </div>
+        <p className="auth__foot">
+          By continuing you agree to process only media you have the rights to use.
+        </p>
+      </main>
+    </div>
+  );
+}

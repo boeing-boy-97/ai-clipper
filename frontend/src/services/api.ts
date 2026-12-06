@@ -59,50 +59,68 @@ const STAGES: [string, number, string][] = [
   ["uploading", 96, "Uploading finished clips"],
 ];
 
+const RUNNING = new Set<string>();
+
+/** Advances one demo job by a single pipeline stage; safe to call repeatedly. */
 function demoAdvance(jobId: string) {
+  if (RUNNING.has(jobId)) return;
   const s = load();
   const job = s.jobs.find((j) => j.id === jobId);
-  if (!job || job.status === "completed") return;
-  const idx = STAGES.findIndex(([name]) => name === job.stage);
-  if (idx < 0) { job.status = "completed"; job.progress = 100; job.stage = "completed"; save(s); return; }
-  const [stage, progress, message] = STAGES[idx];
-  job.stage = stage; job.progress = progress; job.message = message; job.status = "processing";
-  if (stage === "rendering" || stage === "uploading") {
+  if (!job || job.status === "completed" || job.status === "failed" || job.status === "cancelled") return;
+
+  RUNNING.add(jobId);
+  const current = job.stage === "queued" ? -1 : STAGES.findIndex(([name]) => name === job.stage);
+  const next = current + 1;
+
+  if (next >= STAGES.length) {
+    job.status = "completed"; job.stage = "completed"; job.progress = 100;
+    job.message = "Your clips are ready";
+    s.clips.filter((c) => c.project_id === job.project_id).forEach((c) => (c.status = "completed"));
     const project = s.projects.find((p) => p.id === job.project_id);
-    const count = project?.settings.clip_count ?? 3;
+    if (project) project.status = "completed";
+    save(s); RUNNING.delete(jobId);
+    return;
+  }
+
+  const [stage, progress, message] = STAGES[next];
+  job.stage = stage; job.progress = progress; job.message = message; job.status = "processing";
+
+  if (stage === "rendering") {
+    const project = s.projects.find((p) => p.id === job.project_id);
+    const count = Math.min(6, project?.settings.clip_count ?? 3);
     const existing = s.clips.filter((c) => c.project_id === job.project_id).length;
-    if (existing < count && stage === "rendering") {
-      const i = existing;
+    const titles = [
+      "The mistake almost everyone makes",
+      "How to actually learn faster",
+      "A niche skill quietly printing money",
+      "Why your first draft is always wrong",
+      "The 20-minute rule that changed my week",
+      "Nobody talks about this part",
+    ];
+    for (let i = existing; i < count; i++) {
       s.clips.push({
         id: `demo-clip-${Date.now()}-${i}`,
         project_id: job.project_id,
-        title: ["The mistake almost everyone makes", "How to actually learn faster", "A niche skill quietly printing money"][i % 3],
+        title: titles[i % titles.length],
         caption_text: "Here is the part most people skip, and it costs them months of progress…",
         start_seconds: 12.5 + i * 47, end_seconds: 12.5 + i * 47 + 42, duration_seconds: 42,
         aspect_ratio: project?.settings.aspect_ratio ?? "9:16",
         caption_style: project?.settings.caption_style ?? "bold_keyword",
-        status: "completed", score: 9.1 - i * 0.4,
+        status: "rendering", score: Number((9.1 - i * 0.4).toFixed(1)),
         preview_url: null, thumbnail_url: null, version: 1,
       });
-      save(s);
     }
   }
-  save(s);
-  if (idx === STAGES.length - 1) {
-    setTimeout(() => {
-      const s2 = load();
-      const j2 = s2.jobs.find((j) => j.id === jobId);
-      if (!j2) return;
-      s2.clips.filter((c) => c.project_id === j2.project_id).forEach((c) => (c.status = "completed"));
-      j2.status = "completed"; j2.stage = "completed"; j2.progress = 100; j2.message = "Your clips are ready";
-      const p = s2.projects.find((p) => p.id === j2.project_id);
-      if (p) p.status = "completed";
-      save(s2);
-    }, 1200);
-  }
-  setTimeout(() => demoAdvance(jobId), 1400);
+
+  save(s); RUNNING.delete(jobId);
+  setTimeout(() => demoAdvance(jobId), 1200);
 }
-setInterval(() => load().jobs.forEach((j) => { if (["queued", "processing"].includes(j.status)) demoAdvance(j.id); }), 3000);
+
+setInterval(() => {
+  load().jobs.forEach((j) => {
+    if (["queued", "processing"].includes(j.status)) demoAdvance(j.id);
+  });
+}, 3000);
 
 const demo = {
   async listProjects() { return load().projects; },
@@ -225,6 +243,14 @@ export const api = {
       `/projects/${projectId}/transcript`,
     ),
 
+  getClip: (clipId: string) =>
+    DEMO
+      ? (() => {
+          const found = load().clips.find((c) => c.id === clipId);
+          if (!found) throw new Error("Clip not found in this demo workspace");
+          return Promise.resolve(found);
+        })()
+      : request<Clip>(`/clips/${clipId}`),
   updateClip: (clipId: string, patch: Partial<Clip>) =>
     DEMO ? demo.updateClip(clipId, patch) : request<Clip>(`/clips/${clipId}`, { method: "PATCH", body: JSON.stringify(patch) }),
 

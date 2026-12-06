@@ -1,0 +1,79 @@
+.newauto { max-width: 860px; }
+
+.steps {
+  display: flex;
+  gap: var(--s-2);
+  margin-bottom: var(--s-5);
+  flex-wrap: wrap;
+}
+.steps__item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 6px 12px 6px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+.steps__item--active { border-color: var(--primary-border); background: var(--primary-soft); color: var(--primary); font-weight: 560; }
+.steps__item--done { color: var(--text-secondary); }
+.steps__index {
+  width: 20px; height: 20px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--bg-subtle); font-size: 11px; font-weight: 650;
+}
+.steps__item--active .steps__index { background: var(--primary); color: #fff; }
+.steps__item--done .steps__index { background: var(--success-soft); color: var(--success); }
+
+.source-preview {
+  display: flex;
+  gap: var(--s-4);
+  padding: var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-sunken);
+}
+.source-preview__thumb { width: 132px; aspect-ratio: 16/9; object-fit: cover; border-radius: var(--r-sm); flex: 0 0 132px; }
+.source-preview__title { font-size: var(--fs-base); font-weight: 580; line-height: 1.4; }
+
+.link-toggle {
+  background: none; border: 0; padding: 0;
+  color: var(--primary); font-size: var(--fs-sm); font-weight: 520;
+}
+.link-toggle:hover { text-decoration: underline; }
+
+.summary {
+  display: grid;
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.summary > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-4);
+  background: var(--surface);
+  padding: 10px var(--s-4);
+  font-size: var(--fs-sm);
+}
+.summary dt { color: var(--text-muted); }
+.summary dd { margin: 0; color: var(--text); font-weight: 520; text-align: right; }
+
+@media (max-width: 560px) {
+  .source-preview { flex-direction: column; }
+  .source-preview__thumb { width: 100%; flex: none; }
+}
+
+.source-bar {
+  display: flex; align-items: center; gap: var(--s-3);
+  padding: var(--s-3);
+  margin-bottom: var(--s-4);
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+.source-bar__thumb { width: 72px; flex: 0 0 72px; aspect-ratio: 16/9; object-fit: cover; border-radius: var(--r-sm); }
+.source-bar__title { font-size: var(--fs-sm); font-weight: 560; }

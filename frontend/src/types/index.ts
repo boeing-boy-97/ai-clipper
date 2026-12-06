@@ -35,6 +35,7 @@ export type Job = {
   message?: string | null; error_code?: string | null; error_message?: string | null;
   clips?: { id: string; title: string; status: string }[];
   completed_clips?: number;
+  created_at?: string;
 };
 
 export type Clip = {
