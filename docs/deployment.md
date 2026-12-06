@@ -87,6 +87,38 @@ just slightly slower to start a job.
    (comma-separate multiple origins, e.g. preview + prod).
 4. Deploy, then check `https://<api>.up.railway.app/health` → `{"status":"ok"}`.
 
+## 4b. API on Render (alternative to Railway)
+
+The same `backend/Dockerfile` works on Render. Two ways to configure it:
+
+- **Blueprint (recommended):** [`render.yaml`](../render.yaml) at the repo root declares the
+  service and prompts for every required secret. Dashboard → New → Blueprint → select the repo.
+- **Manual service:** New → Web Service → connect the repo, then set
+  **Root Directory: `backend`**, **Runtime: Docker**, **Health Check Path: `/health`**,
+  and add the environment variables below yourself.
+
+Notes specific to Render:
+
+- Render injects `PORT` (default `10000`) and `RENDER_EXTERNAL_URL`. The app reads `PORT`
+  (`backend/src/config/env.ts`) and falls back to `RENDER_EXTERNAL_URL` for `API_PUBLIC_URL`,
+  so neither needs to be set by hand. Do not hardcode `8080` anywhere.
+- Required variables (the API refuses to boot in production without them — see §0.1):
+  `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET` (≥16 chars),
+  `WORKER_TOKEN` (≥16 chars, shared with worker/publisher), and
+  `CREDENTIAL_ENCRYPTION_KEY` (`openssl rand -base64 32`). `FRONTEND_URL` should be your
+  Vercel domain(s) for CORS. `render.yaml` marks secrets `sync: false` / `generateValue: true`
+  so nothing secret lives in git.
+- `backend/package-lock.json` is committed on purpose: the Docker build runs `npm ci`,
+  which fails with `EUSAGE` when no lockfile exists in the build context. After changing
+  backend dependencies regenerate it with
+  `cd backend && npm install --package-lock-only --workspaces=false`
+  (the flag matters — the repo root is an npm workspace and npm would otherwise rewrite the
+  root lockfile). The image is `node:22-slim` because current `@supabase/supabase-js`
+  releases require Node ≥ 22; do not downgrade it to `node:20-slim`.
+- After merging a Dockerfile/lockfile fix, use **Manual Deploy → Clear build cache & deploy**
+  once if a previous failed build left cached layers behind, then verify:
+  `curl https://<api>.onrender.com/health` → `{"status":"ok", ...}`.
+
 ## 5. Worker on Railway
 1. Add a second service from the **same repo** → **Root Directory: `worker`**.
 2. The Dockerfile installs `ffmpeg`, `ffprobe` and DejaVu fonts (needed for burned-in captions).

@@ -1,0 +1,56 @@
+# Render Blueprint — backend API only.
+#
+# If you already created the web service by hand in the Render dashboard,
+# this file changes nothing; it mirrors the settings that service needs:
+#   Root Directory: backend        (Docker context = backend/)
+#   Runtime:        Docker         (Dockerfile defaults to backend/Dockerfile)
+#   Health Check:   /health
+# To use it instead: Dashboard -> New -> Blueprint -> select this repo.
+#
+# Render injects PORT itself (default 10000) — the app reads it, so it is
+# deliberately not declared here. Likewise RENDER_EXTERNAL_URL is injected
+# by Render and used as the API public URL fallback in env.ts.
+services:
+  - type: web
+    name: ai-clipper-api
+    runtime: docker
+    rootDir: backend
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # The API fails fast at boot in production without these
+      # (see backend/src/config/env.ts). sync:false = Render prompts for
+      # the value when the blueprint is applied; nothing secret is in git.
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      # Must decode to exactly 32 bytes. Generate with:
+      #   openssl rand -base64 32
+      # The worker/publisher must use the SAME value to decrypt credentials.
+      - key: CREDENTIAL_ENCRYPTION_KEY
+        sync: false
+      # Shared secret for worker/publisher -> API internal endpoints.
+      # If generated here, copy the same value to those services.
+      - key: WORKER_TOKEN
+        generateValue: true
+      # Comma-separated browser origins allowed by CORS (your Vercel domain).
+      - key: FRONTEND_URL
+        sync: false
+      # Optional: defaults to Render's RENDER_EXTERNAL_URL when unset.
+      - key: API_PUBLIC_URL
+        sync: false
+      # Optional: without Redis the API falls back to Postgres polling.
+      - key: REDIS_URL
+        sync: false
+      - key: STORAGE_DRIVER
+        value: supabase
+      - key: SUPABASE_STORAGE_BUCKET
+        value: ac-media
+      - key: YOUTUBE_DOWNLOAD_ENABLED
+        value: "false"
