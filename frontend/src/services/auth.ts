@@ -10,9 +10,25 @@ import {
   type User,
 } from "firebase/auth";
 import { auth, googleProvider, syncUserProfile } from "../firebase";
-import { setTokenProvider } from "./api";
+import { setTokenProvider, setTokenRefresher, resetSessionGuard } from "./api";
 
 setTokenProvider(async () => (auth.currentUser ? auth.currentUser.getIdToken() : null));
+
+/**
+ * Forces a fresh ID token from Firebase (bypassing the cached one). The API client uses
+ * this to recover from a stale/expired token: when a request is rejected with 401 it
+ * refreshes and retries once before deciding the session is dead.
+ */
+export async function refreshIdToken(): Promise<string | null> {
+  if (!auth.currentUser) return null;
+  try {
+    return await auth.currentUser.getIdToken(true);
+  } catch {
+    return null;
+  }
+}
+
+setTokenRefresher(refreshIdToken);
 
 function formatAuthError(error: unknown): Error {
   if (error instanceof FirebaseError) {
@@ -55,6 +71,7 @@ export async function signIn(email: string, password: string): Promise<{ user: U
   try {
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
     void syncUserProfile(cred.user, "password").catch((e) => console.warn("Profile sync skipped:", e));
+    resetSessionGuard();
     return { user: cred.user };
   } catch (error) {
     throw formatAuthError(error);
@@ -70,6 +87,7 @@ export async function signUp(email: string, password: string, name?: string): Pr
     }
     void sendEmailVerification(cred.user).catch(() => {});
     void syncUserProfile(cred.user, "password").catch((e) => console.warn("Profile sync skipped:", e));
+    resetSessionGuard();
     return { user: cred.user };
   } catch (error) {
     throw formatAuthError(error);
@@ -80,6 +98,7 @@ export async function signInWithGoogle(): Promise<{ user: User }> {
   try {
     const cred = await signInWithPopup(auth, googleProvider);
     void syncUserProfile(cred.user, "google").catch((e) => console.warn("Profile sync skipped:", e));
+    resetSessionGuard();
     return { user: cred.user };
   } catch (error) {
     throw formatAuthError(error);

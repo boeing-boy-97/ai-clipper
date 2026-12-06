@@ -1,5 +1,8 @@
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { useEffect } from "react";
 import { useAuth } from "./hooks/useAuth";
+import { setUnauthorizedHandler } from "./services/api";
+import { signOut } from "./services/auth";
 import { AppShell } from "./components/layout/AppShell";
 import { LoadingBlock } from "./components/feedback/States";
 import Landing from "./pages/Landing/Landing";
@@ -26,6 +29,18 @@ const PUBLIC = ["/", "/login", "/signup"];
 export default function App() {
   const { email, loading, setEmail } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
+
+  // Global session-expiry recovery: when an authenticated request is rejected with 401
+  // even after the API client's forced-refresh retry, sign out and go straight to the
+  // login screen. This means an expired/invalid session is recovered gracefully instead
+  // of surfacing the raw "Invalid or expired session" error on every page.
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      void signOut().finally(() => navigate("/login", { replace: true }));
+    });
+    return () => setUnauthorizedHandler(() => {});
+  }, [navigate]);
 
   if (loading) {
     return (
