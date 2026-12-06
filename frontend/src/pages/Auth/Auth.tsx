@@ -8,12 +8,31 @@ import "./Auth.css";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
+/** Turns a Firebase Auth error code into a clear, actionable message. */
+function friendlyAuthError(e: unknown, fallback: string): string {
+  const code = e instanceof Error && "code" in e ? String((e as { code?: unknown }).code) : "";
+  const map: Record<string, string> = {
+    "auth/email-already-in-use": "An account already exists for this email. Try signing in instead.",
+    "auth/invalid-email": "That email address doesn't look right.",
+    "auth/user-disabled": "This account has been disabled. Contact support.",
+    "auth/user-not-found": "No account found for that email. Create one instead.",
+    "auth/wrong-password": "That password is incorrect.",
+    "auth/invalid-credential": "Incorrect email or password.",
+    "auth/too-many-requests": "Too many attempts — wait a moment and try again.",
+    "auth/network-request-failed": "Network problem — check your connection and try again.",
+    "auth/weak-password": "Use at least 8 characters.",
+    "auth/operation-not-allowed": "Email/password sign-in is disabled on this project's Firebase settings.",
+  };
+  return map[code] ?? (e instanceof Error ? e.message : fallback);
+}
+
 export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (email: string) => void }) {
   const nav = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [showPass, setShowPass] = useState(false);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -34,7 +53,7 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
       onAuth?.(res.user.email ?? email);
       nav("/overview");
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Could not complete sign-in");
+      setErr(friendlyAuthError(e, "Could not complete sign-in."));
     } finally { setBusy(false); }
   }
 
@@ -45,7 +64,7 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
       onAuth?.(res.user.email ?? "");
       nav("/overview");
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Could not complete Google sign-in");
+      setErr(friendlyAuthError(e, "Could not complete Google sign-in."));
     } finally { setBusy(false); }
   }
 
@@ -105,8 +124,15 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
             </Field>
             <Field label="Password" htmlFor="auth-pass" required error={passErr}
               hint={isSignup ? "At least 8 characters." : undefined}>
-              <input id="auth-pass" className="input" type="password" autoComplete={isSignup ? "new-password" : "current-password"}
-                value={password} onChange={(e) => setPassword(e.target.value)} onBlur={() => setTouched((t) => ({ ...t, password: true }))} />
+              <div className="input-wrap">
+                <input id="auth-pass" className="input" type={showPass ? "text" : "password"}
+                  autoComplete={isSignup ? "new-password" : "current-password"} value={password}
+                  onChange={(e) => setPassword(e.target.value)} onBlur={() => setTouched((t) => ({ ...t, password: true }))} />
+                <button type="button" className="input-toggle" onClick={() => setShowPass((v) => !v)}
+                  aria-label={showPass ? "Hide password" : "Show password"} aria-pressed={showPass} tabIndex={0}>
+                  {showPass ? "Hide" : "Show"}
+                </button>
+              </div>
             </Field>
             {isSignup && (
               <Field label="Confirm password" htmlFor="auth-confirm" required error={confirmErr}>
