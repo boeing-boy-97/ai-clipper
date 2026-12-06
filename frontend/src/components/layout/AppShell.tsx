@@ -33,6 +33,7 @@ const GROUPS: NavGroup[] = [
       { to: "/social-accounts", label: "Social accounts" },
       { to: "/integrations", label: "API integrations" },
       { to: "/owner", label: "Owner panel" },
+      { to: "/ai-settings", label: "AI settings" },
       { to: "/usage", label: "Usage & billing" },
       { to: "/settings", label: "Account settings" },
     ],

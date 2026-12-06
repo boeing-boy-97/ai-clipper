@@ -121,7 +121,11 @@ Captured with Playwright against the Vite dev server (1440×1000 desktop, 390×8
 | Publishing queue | `docs/screens/publishing.png` |
 | Content calendar | `docs/screens/calendar.png` |
 | Social accounts | `docs/screens/social.png` |
+| Automations | `docs/screens/automations.png` |
+| Analytics | `docs/screens/analytics.png` |
 | API integrations | `docs/screens/integrations.png` |
+| AI settings | `docs/screens/ai-settings.png` |
+| Usage &amp; billing | `docs/screens/usage.png` |
 | Owner control center | `docs/screens/owner.png` |
 | Account settings | `docs/screens/settings.png` |
 

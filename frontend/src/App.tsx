@@ -14,6 +14,7 @@ import Publishing from "./pages/Publishing/Publishing";
 import Analytics from "./pages/Analytics/Analytics";
 import Automations from "./pages/Automations/Automations";
 import Usage from "./pages/Usage/Usage";
+import AiSettings from "./pages/AiSettings/AiSettings";
 import CalendarPage from "./pages/Calendar/Calendar";
 import SocialAccounts from "./pages/SocialAccounts/SocialAccounts";
 import ApiIntegrations from "./pages/ApiIntegrations/ApiIntegrations";
@@ -50,6 +51,7 @@ export default function App() {
       <Route path="/dashboard" element={shell(<Dashboard />)} />
       <Route path="/new" element={shell(<NewAutomation />)} />
       <Route path="/automations" element={shell(<Automations />)} />
+      <Route path="/ai-settings" element={shell(<AiSettings />)} />
       <Route path="/usage" element={shell(<Usage />)} />
       <Route path="/projects/:id" element={shell(<ProjectDetail />)} />
       <Route path="/clips" element={shell(<Clips />)} />

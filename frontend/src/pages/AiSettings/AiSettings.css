@@ -1,0 +1,32 @@
+.ai-settings { display: flex; flex-direction: column; }
+
+.ai-grid { display: grid; gap: var(--s-4); grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); align-items: start; }
+
+.ai-stack { display: flex; flex-direction: column; gap: var(--s-4); }
+
+/* Explanatory line that belongs to the control above it, not to the label. */
+.ai-note {
+  margin: calc(var(--s-3) * -1) 0 0;
+  font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.55;
+}
+
+.ai-resolve {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s-3);
+  padding: var(--s-3) var(--s-3);
+  background: var(--bg-subtle); border: 1px solid var(--border); border-radius: var(--r-md);
+  font-size: var(--fs-sm); color: var(--text-secondary);
+}
+
+.ai-quality { display: grid; gap: var(--s-4); grid-template-columns: 2fr 1fr 1fr; align-items: start; }
+@media (max-width: 860px) { .ai-quality { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 560px) { .ai-quality { grid-template-columns: 1fr; } }
+
+.ai-range { width: 100%; accent-color: var(--primary); height: 22px; }
+
+.ai-list { display: flex; flex-direction: column; }
+.ai-list li {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s-3);
+  padding: 10px 0; border-bottom: 1px solid var(--border);
+  font-size: var(--fs-sm); color: var(--text-secondary);
+}
+.ai-list li:last-child { border-bottom: 0; padding-bottom: 0; }

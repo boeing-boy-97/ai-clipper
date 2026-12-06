@@ -130,6 +130,12 @@ render and watch it skip transcription — is **not** verified here: this sandbo
 `/usage` shows real quota meters and itemised per-run consumption from `ac_usage_records`.
 Cost is labelled an estimate everywhere it appears; no invoice figures are invented.
 
+### 14e. AI settings — IMPLEMENTED AND TESTED
+`/ai-settings` sets the provider routing defaults (transcription + analysis), model overrides,
+quality threshold and caption style, and shows **which key will actually serve the request**
+(personal → platform → none). A route with no key behind it raises a warning banner before a
+job is created, instead of failing a job later. Saves verified against the database.
+
 ### 15. User settings — IMPLEMENTED AND TESTED
 Per-user defaults for AI providers, clip detection, captions, publishing mode, privacy and
 notifications, plus a real profile save (the old Save button only set React state). Every
