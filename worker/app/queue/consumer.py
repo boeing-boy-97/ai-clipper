@@ -33,15 +33,17 @@ def _install_signal_handlers() -> None:
             pass
 
 
-def _wake_channel() -> str | None:
+def _wake_channel():
     if not CONFIG.redis_url:
         return None
     try:
         import redis  # type: ignore
 
-        client = redis.Redis.from_url(CONFIG.redis_url, socket_timeout=2)
+        client = redis.Redis.from_url(CONFIG.redis_url, socket_timeout=CONFIG.worker_poll_seconds + 2)
         client.ping()
-        return client  # type: ignore[return-value]
+        pubsub = client.pubsub(ignore_subscribe_messages=True)
+        pubsub.subscribe("ac:jobs:new")
+        return pubsub
     except Exception as exc:  # noqa: BLE001
         log.warning("redis unavailable (%s) — polling only", exc)
         return None
@@ -63,9 +65,11 @@ def run_forever() -> None:
         if not job:
             if pubsub:
                 try:
-                    pubsub.pubsub().get_message(timeout=idle_sleep)  # type: ignore[union-attr]
+                    msg = pubsub.get_message(timeout=idle_sleep)
+                    if msg is None:
+                        continue
                 except Exception:
-                    time.sleep(idle_sleep)
+                    _stop.wait(idle_sleep)
             else:
                 _stop.wait(idle_sleep)
             continue

@@ -64,6 +64,7 @@ projectRoutes.post("/:id/process", rateLimit({ windowMs: 60_000, max: 10 }), asy
     });
     res.status(deduplicated ? 200 : 202).json({
       success: true,
+      data: { job_id: job.id, status: job.status, deduplicated, message: deduplicated ? "This project is already being processed." : "Your video has been added to the processing queue." },
       job_id: job.id, status: job.status,
       deduplicated,
       message: deduplicated ? "This project is already being processed." : "Your video has been added to the processing queue.",

@@ -20,7 +20,7 @@ def _window_block(segments: list[dict], start: float, end: float, context: float
 
 
 def detect_moments(*, segments: list[dict], duration: float, settings: dict,
-                   on_progress=None) -> list[dict]:
+                   on_progress=None, api_key: str | None = None, model: str | None = None) -> list[dict]:
     # The local/free workflow intentionally has no remote generative call.  The
     # orchestrator receives an empty result and uses its deterministic scorer.
     if CONFIG.analyze_provider == "heuristic":
@@ -51,7 +51,7 @@ def detect_moments(*, segments: list[dict], duration: float, settings: dict,
             keywords=keywords, max_candidates=per_window,
         )
         try:
-            payload = gemini_client.generate_json(prompt, schema_hint="candidates[]")
+            payload = gemini_client.generate_json(prompt, schema_hint="candidates[]", api_key=api_key, model=model)
         except gemini_client.AIError as exc:
             log.warning("moment detection failed for window %.0f-%.0f: %s", ws, we, exc)
             if not exc.retryable:

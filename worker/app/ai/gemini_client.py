@@ -27,8 +27,10 @@ class AIError(RuntimeError):
     retry=retry_if_exception_type(AIError),
     reraise=True,
 )
-def generate_json(prompt: str, *, schema_hint: str, temperature: float = 0.4) -> dict:
-    if not CONFIG.gemini_api_key:
+def generate_json(prompt: str, *, schema_hint: str, temperature: float = 0.4,
+                  api_key: str | None = None, model: str | None = None) -> dict:
+    key = api_key or CONFIG.gemini_api_key
+    if not key:
         raise AIError("GEMINI_API_KEY is not configured", retryable=False)
 
     body = {
@@ -39,10 +41,10 @@ def generate_json(prompt: str, *, schema_hint: str, temperature: float = 0.4) ->
             "maxOutputTokens": 8192,
         },
     }
-    url = ENDPOINT.format(model=CONFIG.gemini_model)
+    url = ENDPOINT.format(model=model or CONFIG.gemini_model)
     try:
         with httpx.Client(timeout=httpx.Timeout(180.0, connect=20.0)) as client:
-            r = client.post(url, params={"key": CONFIG.gemini_api_key}, json=body)
+            r = client.post(url, params={"key": key}, json=body)
     except httpx.HTTPError as exc:
         raise AIError(f"network: {exc}") from exc
 

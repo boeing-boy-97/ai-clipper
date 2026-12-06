@@ -23,17 +23,17 @@ OPENAI_URL = "https://api.openai.com/v1/audio/transcriptions"
 
 
 class TranscriptionClient:
-    def __init__(self) -> None:
-        self.provider = CONFIG.transcriber
+    def __init__(self, *, provider: str | None = None, api_key: str | None = None, model: str | None = None) -> None:
+        self.provider = provider or CONFIG.transcriber
         self.local_model = None
         if self.provider == "local":
-            self.model = CONFIG.local_whisper_model
+            self.model = model or CONFIG.local_whisper_model
             self.url = self.key = ""
-        elif self.provider == "groq" and CONFIG.groq_api_key:
-            self.url, self.key, self.model = GROQ_URL, CONFIG.groq_api_key, "whisper-large-v3-turbo"
-        elif CONFIG.openai_api_key:
+        elif self.provider == "groq" and (api_key or CONFIG.groq_api_key):
+            self.url, self.key, self.model = GROQ_URL, (api_key or CONFIG.groq_api_key), (model or "whisper-large-v3-turbo")
+        elif api_key or CONFIG.openai_api_key:
             self.provider = "openai"
-            self.url, self.key, self.model = OPENAI_URL, CONFIG.openai_api_key, "gpt-transcribe"
+            self.url, self.key, self.model = OPENAI_URL, (api_key or CONFIG.openai_api_key), (model or "whisper-1")
         else:
             raise TranscriptionError("No transcription API key configured (GROQ_API_KEY or OPENAI_API_KEY)", retryable=False)
 

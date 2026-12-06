@@ -77,7 +77,7 @@ publishingRoutes.post("/suggest-metadata", rateLimit({ windowMs: 60_000, max: 20
       return res.json({ success: true, data: { ...clip.metadata, cached: true } });
     }
 
-    const suggestion = await suggestMetadata({ clip, platforms, language });
+    const suggestion = await suggestMetadata({ clip, platforms, language, userId: req.user!.id });
     await supabaseAdmin.from("ac_clips")
       .update({ metadata: suggestion, metadata_generated_at: new Date().toISOString() })
       .eq("id", clip.id);

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../services/api";
+import { useJobStatus } from "../../hooks/useJobStatus";
 import type { Clip } from "../../types";
 import { Button } from "../../components/forms/Button";
 import { Field } from "../../components/forms/Field";
@@ -27,6 +28,8 @@ export default function VideoEditor() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [renderJobId, setRenderJobId] = useState<string | null>(null);
+  const { job: renderJob } = useJobStatus(renderJobId, 2000);
 
   // Caption styling — every value here is sent to the render API and applied by FFmpeg.
   const [font, setFont] = useState("Inter");
@@ -52,6 +55,19 @@ export default function VideoEditor() {
       } finally { setLoading(false); }
     })();
   }, [clipId]);
+
+  useEffect(() => {
+    if (!renderJob) return;
+    if (renderJob.status === "completed") {
+      setSaved("Re-render completed. Preview updated.");
+      setRenderJobId(null);
+      api.getClip(clipId).then((c) => setClip(c)).catch(() => {});
+    } else if (renderJob.status === "failed" || renderJob.status === "cancelled") {
+      setRenderError(renderJob.error_message ?? "Re-render failed");
+      setSaved(null);
+      setRenderJobId(null);
+    }
+  }, [renderJob, clipId]);
 
   const duration = Math.max(0, end - start);
   const invalid = duration <= 1 || end <= start || start < 0;
@@ -84,11 +100,12 @@ export default function VideoEditor() {
       return;
     }
     try {
-      await api.renderClip(clipId, {
+      const job = await api.renderClip(clipId, {
         start_seconds: start, end_seconds: end, aspect_ratio: aspect, caption_style: style,
         ...stylePayload,
       });
-      setSaved("Saved. A re-render job is queued — this clip updates when it finishes.");
+      setRenderJobId(job.job_id);
+      setSaved("Saved. Re-rendering clip… preview updates automatically when ready.");
     } catch (e) {
       // Never claim success here: the metadata saved but no new video was queued.
       setRenderError(e instanceof Error ? e.message : "The re-render could not be queued");

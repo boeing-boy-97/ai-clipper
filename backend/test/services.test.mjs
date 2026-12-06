@@ -8,8 +8,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { fallbackMetadata, metadataLimits, suggestMetadata } from "../dist/services/metadataService.js";
-import { splitStyleFields } from "../dist/services/clipService.js";
+// Unit tests exercise pure logic only; provide placeholder Supabase vars if .env is blank.
+process.env.SUPABASE_URL ||= "https://unit-test.supabase.co";
+process.env.SUPABASE_SERVICE_ROLE_KEY ||= "unit-test-service-role-key";
+
+const { fallbackMetadata, metadataLimits, suggestMetadata } = await import("../dist/services/metadataService.js");
+const { splitStyleFields } = await import("../dist/services/clipService.js");
 
 test("fallback metadata never invents copy", () => {
   const clip = { title: "Why most intros fail", caption_text: "Because they start with a greeting." };
@@ -106,4 +110,25 @@ test("a failed publish may be retried but never from published", async () => {
   assertTransition("failed", "queued");
   assertTransition("needs_attention", "queued");
   assert.throws(() => assertTransition("published", "failed"), /Illegal publishing transition/);
+});
+
+// ── firebase auth bridge ─────────────────────────────────────────────────────
+test("firebaseUidToUuid produces a stable valid RFC-4122 v5 UUID", async () => {
+  const { firebaseUidToUuid } = await import("../dist/config/firebaseAuth.js");
+  const a = firebaseUidToUuid("firebase-uid-123");
+  const b = firebaseUidToUuid("firebase-uid-123");
+  const c = firebaseUidToUuid("firebase-uid-456");
+  assert.equal(a, b);
+  assert.notEqual(a, c);
+  assert.match(a, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+});
+
+test("verifyFirebaseIdToken rejects malformed or wrong-audience tokens", async () => {
+  const { verifyFirebaseIdToken, isFirebaseTokenIssuer } = await import("../dist/config/firebaseAuth.js");
+  assert.equal(await verifyFirebaseIdToken("not-a-jwt"), null);
+  const fakePayload = Buffer.from(JSON.stringify({ iss: "https://evil.example.com", aud: "wrong", sub: "u1" })).toString("base64url");
+  const fakeHeader = Buffer.from(JSON.stringify({ alg: "RS256", kid: "k1" })).toString("base64url");
+  const fakeToken = `${fakeHeader}.${fakePayload}.sig`;
+  assert.equal(isFirebaseTokenIssuer(fakeToken), false);
+  assert.equal(await verifyFirebaseIdToken(fakeToken), null);
 });

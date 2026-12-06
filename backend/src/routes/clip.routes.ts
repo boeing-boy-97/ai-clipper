@@ -23,7 +23,7 @@ clipRoutes.post("/:id/render", rateLimit({ windowMs: 60_000, max: 20 }), async (
     const overrides = renderSchema.parse(req.body ?? {});
     if (Object.keys(overrides).length) await updateClip(req.params.id, req.user!.id, overrides);
     const job = await createRenderJob({ userId: req.user!.id, clipId: req.params.id, overrides });
-    res.status(202).json({ success: true, job_id: job.id, status: job.status });
+    res.status(202).json({ success: true, data: { job_id: job.id, status: job.status }, job_id: job.id, status: job.status });
   } catch (e) { next(e); }
 });
 

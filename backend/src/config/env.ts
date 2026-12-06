@@ -39,16 +39,20 @@ export const env = {
   nodeEnv: process.env.NODE_ENV ?? "development",
   isProd: process.env.NODE_ENV === "production",
   port: num("PORT", 8080),
-  frontendUrl: process.env.FRONTEND_URL ?? "http://localhost:5173",
-  frontendUrls: (process.env.FRONTEND_URL ?? "http://localhost:5173")
+  frontendUrl: (process.env.FRONTEND_URL ?? "http://localhost:3000")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)[0] ?? "http://localhost:3000",
+  frontendUrls: (process.env.FRONTEND_URL ?? "http://localhost:3000")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean),
 
   supabaseUrl: req("SUPABASE_URL"),
-  supabaseAnonKey: req("SUPABASE_ANON_KEY"),
+  supabaseAnonKey: process.env.SUPABASE_ANON_KEY ?? "",
   supabaseServiceRoleKey: req("SUPABASE_SERVICE_ROLE_KEY"),
   supabaseBucket: process.env.SUPABASE_STORAGE_BUCKET ?? "ac-media",
+  firebaseProjectId: process.env.FIREBASE_PROJECT_ID ?? "gen-lang-client-0791330230",
 
   storageDriver: (process.env.STORAGE_DRIVER ?? "supabase") as "supabase" | "r2",
   r2: {

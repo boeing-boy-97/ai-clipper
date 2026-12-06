@@ -12,8 +12,9 @@ log = logging.getLogger(__name__)
 
 
 def transcribe_audio(audio_path: Path, work_dir: Path, language: str = "auto",
-                     on_chunk=None) -> dict:
-    client = TranscriptionClient()
+                     on_chunk=None, *, provider: str | None = None,
+                     api_key: str | None = None, model: str | None = None) -> dict:
+    client = TranscriptionClient(provider=provider, api_key=api_key, model=model)
     chunks = split_audio(audio_path, work_dir / "chunks")
     log.info("transcribing %d chunk(s) with %s (%s)", len(chunks), client.provider, client.model)
 

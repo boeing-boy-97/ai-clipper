@@ -3,7 +3,6 @@ import { getAuth, GoogleAuthProvider, type User } from "firebase/auth";
 import {
   doc,
   getDoc,
-  getDocFromServer,
   getFirestore,
   serverTimestamp,
   setDoc,
@@ -68,17 +67,6 @@ export function handleFirestoreError(
   console.error("Firestore Error: ", JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
-
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, "test", "connection"));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes("the client is offline")) {
-      console.error("Please check your Firebase configuration.");
-    }
-  }
-}
-void testConnection();
 
 export async function syncUserProfile(user: User, provider: "google" | "password"): Promise<void> {
   if (!user.emailVerified || !user.email) return;

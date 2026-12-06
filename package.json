@@ -5,12 +5,14 @@
   "description": "Cloud AI video clipper SaaS — monorepo",
   "workspaces": ["frontend", "backend"],
   "scripts": {
-    "dev": "npm run dev --workspace=frontend",
+    "dev": "concurrently -n web,api -c cyan,green \"npm --prefix frontend run dev\" \"npm --prefix backend run dev\"",
+    "dev:all": "concurrently -n web,api,worker,publisher -c cyan,green,yellow,magenta \"npm --prefix frontend run dev\" \"npm --prefix backend run dev\" \"npm run worker\" \"npm run publisher\"",
     "dev:api": "npm --prefix backend run dev",
     "dev:web": "npm --prefix frontend run dev",
     "build": "npm --prefix backend run build && npm --prefix frontend run build",
-    "db:migrate": "psql \"$DATABASE_URL\" -f database/migrations/001_init.sql -f database/policies/001_rls.sql",
-    "worker": "cd worker && python -m app.main"
+    "test:unit": "npm --prefix backend run build && node --test backend/test/services.test.mjs",
+    "worker": "cd worker && python -m app.main",
+    "publisher": "cd publisher && python -m app.main"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

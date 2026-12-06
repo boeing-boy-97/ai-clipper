@@ -32,7 +32,7 @@ adminRoutes.get("/users", async (req, res, next) => {
 
     let query = supabaseAdmin
       .from("ac_profiles")
-      .select("id, display_name, plan_tier, role, byok_allowed, clips_quota, minutes_quota, created_at", { count: "exact" })
+      .select("id, display_name, plan_tier, role, byok_allowed, clips_quota, minutes_quota, suspended_at, suspended_reason, created_at", { count: "exact" })
       .order("created_at", { ascending: false })
       .range(offset, offset + limit - 1);
     if (search) query = query.ilike("display_name", `%${search}%`);
@@ -77,7 +77,7 @@ adminRoutes.get("/users", async (req, res, next) => {
 const roleSchema = z.object({
   role: z.enum(["user", "owner", "admin"]).optional(),
   byok_allowed: z.boolean().optional(),
-  plan_tier: z.enum(["free", "starter", "pro", "team", "enterprise"]).optional(),
+  plan_tier: z.enum(["free", "creator", "studio", "starter", "pro", "team", "enterprise"]).optional(),
   clips_quota: z.number().int().min(0).max(1_000_000).optional(),
   minutes_quota: z.number().int().min(0).max(1_000_000).optional(),
 });

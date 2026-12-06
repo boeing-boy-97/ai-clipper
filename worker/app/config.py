@@ -56,6 +56,7 @@ class Config:
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
     analyze_provider: str = os.getenv("ANALYZE_PROVIDER", "gemini")
     gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    credential_encryption_key: str = os.getenv("CREDENTIAL_ENCRYPTION_KEY", "")
 
     # Media
     ffmpeg: str = os.getenv("FFMPEG_BIN", "ffmpeg")
@@ -92,8 +93,8 @@ def validate() -> list[str]:
         problems.append("STORAGE_DRIVER=r2 requires R2_ENDPOINT + R2_ACCESS_KEY_ID + R2_SECRET_ACCESS_KEY")
     if CONFIG.transcriber not in {"groq", "openai", "local"}:
         problems.append("TRANSCRIBE_PROVIDER must be groq, openai, or local")
-    if CONFIG.transcriber == "groq" and not CONFIG.groq_api_key and not CONFIG.openai_api_key:
-        problems.append("No transcription key: set GROQ_API_KEY (cheap/fast) or OPENAI_API_KEY")
-    if CONFIG.transcriber == "openai" and not CONFIG.openai_api_key:
-        problems.append("TRANSCRIBE_PROVIDER=openai requires OPENAI_API_KEY")
+    if CONFIG.transcriber == "groq" and not CONFIG.groq_api_key and not CONFIG.openai_api_key and not CONFIG.credential_encryption_key:
+        problems.append("No transcription key: set GROQ_API_KEY, OPENAI_API_KEY, or CREDENTIAL_ENCRYPTION_KEY (with DB credentials)")
+    if CONFIG.transcriber == "openai" and not CONFIG.openai_api_key and not CONFIG.credential_encryption_key:
+        problems.append("TRANSCRIBE_PROVIDER=openai requires OPENAI_API_KEY or CREDENTIAL_ENCRYPTION_KEY (with DB credentials)")
     return problems

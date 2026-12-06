@@ -8,6 +8,7 @@ from pathlib import Path
 
 from app.ai.moment_detector import detect_moments
 from app.config import CONFIG
+from app.database.credentials import resolve_user_ai_config
 from app.database.repository import repository
 from app.ingestion.media_validator import validate_landed_file
 from app.ingestion.r2_downloader import download_source
@@ -120,6 +121,7 @@ def run_process_job(job: dict) -> dict:
     settings = settings_for(job, project)
     state = StateManager(job)
     started = time.time()
+    ai_cfg = resolve_user_ai_config(job["user_id"])
     counters = {"ai_in": 0, "ai_out": 0, "render_seconds": 0.0, "clips": 0}
     resume_from = _resume_point(job)
     if resume_from:
@@ -177,6 +179,9 @@ def run_process_job(job: dict) -> dict:
             fresh = transcribe_audio(
                 audio, ws.root, language=settings["language"],
                 on_chunk=lambda done, total: state.intra("transcribing", done / total, f"Transcribed chunk {done}/{total}"),
+                provider=ai_cfg["transcriber"],
+                api_key=ai_cfg["transcription_key"] or None,
+                model=ai_cfg["transcription_model"],
             )
             if not fresh["segments"]:
                 raise MediaError("No speech detected in this video")
@@ -214,6 +219,8 @@ def run_process_job(job: dict) -> dict:
             raw = detect_moments(
                 segments=transcript["segments"], duration=duration, settings=settings,
                 on_progress=lambda d, t: state.intra("analyzing", d / t, f"Analysing section {d}/{t}"),
+                api_key=ai_cfg["gemini_key"] or None,
+                model=ai_cfg["analysis_model"],
             )
         except Exception as exc:  # noqa: BLE001 - fall back rather than fail the whole job
             log.warning("AI analysis unavailable (%s); using heuristic scorer", exc)

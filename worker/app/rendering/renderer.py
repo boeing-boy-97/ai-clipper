@@ -97,5 +97,13 @@ def render_clip(
 
 
 def _escape_filter_path(path: Path) -> str:
-    """Escape a path for use inside an FFmpeg filter argument."""
-    return str(path).replace("\\", "/").replace(":", "\\:").replace("'", "\\'").replace(",", "\\,")
+    """Escape a path for use inside an FFmpeg filter argument (Windows drive colons included)."""
+    return (
+        str(path)
+        .replace("\\", "/")
+        .replace("'", "\\\\'")
+        .replace(":", "\\\\:")
+        .replace(",", "\\\\,")
+        .replace("[", "\\\\[")
+        .replace("]", "\\\\]")
+    )

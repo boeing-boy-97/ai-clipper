@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,7 +27,7 @@ class Config:
     r2_secret_access_key: str = os.getenv("R2_SECRET_ACCESS_KEY", "")
     r2_bucket: str = os.getenv("R2_BUCKET_NAME", "ai-clipper-media")
     r2_endpoint: str = os.getenv("R2_ENDPOINT", "")
-    temp_dir: Path = Path(os.getenv("TEMP_STORAGE_PATH", "/tmp/ai-clipper-publisher"))
+    temp_dir: Path = Path(os.getenv("TEMP_STORAGE_PATH", str(Path(tempfile.gettempdir()) / "ai-clipper-publisher")))
     youtube_client_id: str = os.getenv("YOUTUBE_CLIENT_ID", "")
     youtube_client_secret: str = os.getenv("YOUTUBE_CLIENT_SECRET", "")
     meta_app_id: str = os.getenv("META_APP_ID", "")

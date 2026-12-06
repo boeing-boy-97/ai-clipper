@@ -1,5 +1,6 @@
 import { env } from "../config/env.js";
 import { logger } from "../utils/logger.js";
+import { resolveCredential } from "./credentialService.js";
 
 /**
  * Per-platform social copy for a clip.
@@ -108,8 +109,8 @@ Respond with JSON in this exact shape (omit platforms that were not requested):
 }
 
 /** Minimal Gemini JSON call. Returns null on any failure so the caller can fall back. */
-async function callGemini(prompt: string): Promise<Record<string, unknown> | null> {
-  const key = process.env.GEMINI_API_KEY ?? "";
+async function callGemini(prompt: string, apiKey?: string): Promise<Record<string, unknown> | null> {
+  const key = apiKey ?? process.env.GEMINI_API_KEY ?? "";
   if (!key) return null;
   const model = process.env.GEMINI_MODEL ?? "gemini-2.0-flash";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
@@ -140,16 +141,26 @@ async function callGemini(prompt: string): Promise<Record<string, unknown> | nul
 }
 
 export async function suggestMetadata(input: {
-  clip: ClipInput; platforms: Platform[]; language?: string;
+  clip: ClipInput; platforms: Platform[]; language?: string; userId?: string;
 }): Promise<MetadataSuggestion> {
   const { clip } = input;
   const platforms = input.platforms.length ? input.platforms : (["youtube", "instagram"] as Platform[]);
   const language = input.language ?? "en";
 
-  // No key at all: skip the round trip, but still say why.
-  if (!process.env.GEMINI_API_KEY) return fallbackMetadata(clip, platforms);
+  let apiKey = process.env.GEMINI_API_KEY ?? "";
+  if (!apiKey && input.userId) {
+    try {
+      const resolved = await resolveCredential(input.userId, "gemini");
+      if (resolved?.secret) apiKey = resolved.secret;
+    } catch (e) {
+      logger.warn({ err: e instanceof Error ? e.message : e }, "could not resolve stored gemini credential");
+    }
+  }
 
-  const raw = await callGemini(buildPrompt(clip, platforms, language));
+  // No key at all: skip the round trip, but still say why.
+  if (!apiKey) return fallbackMetadata(clip, platforms);
+
+  const raw = await callGemini(buildPrompt(clip, platforms, language), apiKey);
   if (!raw) return fallbackMetadata(clip, platforms);
 
   const out: MetadataSuggestion = { source: "ai" };
