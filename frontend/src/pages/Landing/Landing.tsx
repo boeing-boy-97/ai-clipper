@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { StatusBadge } from "../../components/feedback/StatusBadge";
+import { SkipLink } from "../../components/feedback/SkipLink";
 import "./Landing.css";
 
 const STEPS = [
@@ -19,11 +20,12 @@ const METRICS = [
 export default function Landing() {
   return (
     <div className="landing">
+      <SkipLink />
       <header className="landing__nav">
         <Link to="/" className="landing__brand">
           <span className="landing__mark" aria-hidden>◆</span> ClipForge<span className="landing__brand-ai">AI</span>
         </Link>
-        <nav className="landing__nav-links">
+        <nav className="landing__nav-links" aria-label="Primary">
           <a href="#workflow">Workflow</a>
           <a href="#platform">Platform</a>
           <a href="#rights">Rights</a>
@@ -32,6 +34,7 @@ export default function Landing() {
         </nav>
       </header>
 
+      <main id="main-content">
       <section className="landing__hero">
         <div className="landing__hero-text">
           <span className="landing__eyebrow">Content repurposing platform</span>
@@ -151,6 +154,7 @@ export default function Landing() {
           downloader workarounds or browser automation for publishing.
         </p>
       </section>
+      </main>
 
       <footer className="landing__footer">
         <span>© {new Date().getFullYear()} ClipForgeAI</span>

@@ -1,0 +1,30 @@
+# ClipForge AI
+
+> ClipForge AI is a cloud AI video clipper that turns one long video into a month of vertical short-form content. It transcribes speech, detects and scores shareable moments, renders captioned clips in 9:16 / 1:1 / 16:9, and publishes to YouTube and Instagram through official APIs with a manual approval step.
+
+ClipForge AI is a production layer, not a demo: every clip is transcript-backed, every YouTube job records an explicit rights attestation, and publishing is auditable (rendered → uploaded → accepted → published) with bounded retries and idempotency keys.
+
+## How it works
+
+1. **Import** — paste a YouTube link or upload the original file.
+2. **Analyse** — speech is transcribed, moments detected and scored for length, hook and standalone clarity.
+3. **Edit** — every clip opens in a timeline workspace to trim, reframe and re-render.
+4. **Publish** — per-platform metadata with manual approval before anything goes live.
+
+## Documentation
+
+- [Project overview](https://github.com/boeing-boy-97/ai-clipper) — repository, architecture and deployment guides.
+- [Frontend](https://ai-clipper-lime.vercel.app/) — the web application.
+- [API](https://ai-clipper-nye3.onrender.com/api/v1) — the backend service.
+
+## Routes
+
+- `/` — public landing page.
+- `/login`, `/signup` — authentication (not indexed).
+- `/overview`, `/dashboard`, `/clips`, `/publishing`, `/calendar`, `/analytics` — authenticated workspace (not indexed; requires a session).
+
+## Notes for agents
+
+- The application is a single-page app; route-level code splitting keeps the public landing page lightweight.
+- Authentication uses Firebase Auth plus a Supabase-backed backend; protected routes enforce authorization server-side.
+- No fake data: protected dashboard routes return real, session-scoped data from the backend.

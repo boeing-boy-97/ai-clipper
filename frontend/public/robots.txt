@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+
+# Private dashboard routes are marked noindex via <meta name="robots"> in the app.
+# robots.txt is a crawler courtesy, not a security control — authentication is
+# enforced on the backend for every protected route.
+
+Sitemap: https://ai-clipper-lime.vercel.app/sitemap.xml

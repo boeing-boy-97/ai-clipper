@@ -205,3 +205,22 @@ code {
   body { background: #fff; }
   .content { padding: 0; }
 }
+
+/* ── skip link ──
+   Visible only when focused, so keyboard users can jump straight to content. */
+.skip-link {
+  position: absolute;
+  left: -999px;
+  top: 0;
+  z-index: 1000;
+  padding: 10px 16px;
+  background: var(--primary);
+  color: var(--text-inverse);
+  border-radius: 0 0 var(--r-md) 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  text-decoration: none;
+}
+.skip-link:focus {
+  left: 0;
+}

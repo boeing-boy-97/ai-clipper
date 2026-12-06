@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { signIn, signInWithGoogle, signUp } from "../../services/auth";
 import { Button } from "../../components/forms/Button";
 import { Field } from "../../components/forms/Field";
 import { InlineError } from "../../components/feedback/States";
+import { SkipLink } from "../../components/feedback/SkipLink";
 import "./Auth.css";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -49,6 +49,11 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
     if (!valid) return;
     setBusy(true); setErr(null);
     try {
+      // Load the Firebase-backed auth functions on demand so the form can paint
+      // (and first contentful paint) without waiting for the ~475 KB Firebase
+      // chunk to download and execute. Firebase is only needed when a credential
+      // is actually submitted.
+      const { signIn, signUp } = await import("../../services/auth");
       const res = isSignup ? await signUp(email, password, name) : await signIn(email, password);
       onAuth?.(res.user.email ?? email);
       nav("/overview");
@@ -60,6 +65,7 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
   async function googleAuth() {
     setBusy(true); setErr(null);
     try {
+      const { signInWithGoogle } = await import("../../services/auth");
       const res = await signInWithGoogle();
       onAuth?.(res.user.email ?? "");
       nav("/overview");
@@ -70,6 +76,7 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
 
   return (
     <div className="auth">
+      <SkipLink />
       <aside className="auth__aside">
         <Link to="/" className="auth__brand">
           <span className="auth__mark" aria-hidden>◆</span> ClipForge<span className="auth__brand-ai">AI</span>
@@ -88,7 +95,7 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
         </div>
       </aside>
 
-      <main className="auth__main">
+      <main className="auth__main" id="main-content">
         <div className="auth__card">
           <h1 className="auth__title">{isSignup ? "Create your workspace" : "Sign in"}</h1>
           <p className="auth__sub">

@@ -3,11 +3,46 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="ClipForge AI — turn long videos into vertical shorts with automatic captions." />
     <title>ClipForge AI — AI video clipper</title>
+    <meta
+      name="description"
+      content="ClipForge AI turns one long video into a month of vertical shorts: transcription, moment scoring, captioned rendering and approved publishing to YouTube and Instagram."
+    />
+    <meta name="theme-color" content="#315e91" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://ai-clipper-lime.vercel.app/" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="ClipForge AI — AI video clipper" />
+    <meta
+      property="og:description"
+      content="Turn one long video into a month of vertical short-form content with captions and approved publishing."
+    />
+    <meta property="og:url" content="https://ai-clipper-lime.vercel.app/" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="ClipForge AI — AI video clipper" />
+    <meta
+      name="twitter:description"
+      content="Turn one long video into a month of vertical short-form content with captions and approved publishing."
+    />
+
+    <!-- Warm up connections for the auth/backend chunks loaded after first paint -->
+    <link rel="preconnect" href="https://ai-clipper-nye3.onrender.com" crossorigin />
+    <link rel="preconnect" href="https://gen-lang-client-0791330230.firebaseapp.com" crossorigin />
+    <link rel="preconnect" href="https://securetoken.google.com" crossorigin />
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <div style="padding: 2rem; font-family: system-ui, sans-serif; max-width: 640px; margin: 0 auto;">
+        <h1>ClipForge AI</h1>
+        <p>
+          ClipForge AI requires JavaScript to run. Please enable JavaScript in your browser to
+          continue.
+        </p>
+      </div>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

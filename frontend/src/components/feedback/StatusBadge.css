@@ -15,6 +15,8 @@
 
 .badge--neutral { background: var(--bg-subtle); border-color: var(--border); color: var(--text-secondary); }
 .badge--info { background: var(--primary-soft); border-color: var(--primary-border); color: var(--primary); }
-.badge--success { background: var(--success-soft); border-color: #c2e7d7; color: var(--success); }
-.badge--warning { background: var(--warning-soft); border-color: #f0dfb8; color: var(--warning); }
-.badge--danger { background: var(--danger-soft); border-color: #f2c9c5; color: var(--danger); }
+/* Badge text uses darker shades than the global semantic tokens so the small
+   12px label meets WCAG AA (4.5:1) against its soft background. */
+.badge--success { background: var(--success-soft); border-color: #c2e7d7; color: #156b50; }
+.badge--warning { background: var(--warning-soft); border-color: #f0dfb8; color: #8a5406; }
+.badge--danger { background: var(--danger-soft); border-color: #f2c9c5; color: #a8332f; }
