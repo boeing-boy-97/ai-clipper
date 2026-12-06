@@ -12,7 +12,42 @@ import {
 // Directory: frontend) is self-contained — importing from the repo root
 // would fail with TS2307 because files outside the project are not part of
 // the build context.
-import firebaseConfig from "../firebase-applet-config.json";
+import fallbackConfig from "../firebase-applet-config.json";
+
+/**
+ * Firebase is configured through Vercel environment variables so the real
+ * project can be pointed at without a code change or redeploy of source.
+ * Each `VITE_FIREBASE_*` var overrides the corresponding field in the
+ * committed fallback config. This keeps secrets out of the repo and makes
+ * the deployment reproducible: set the vars in Vercel, redeploy, done.
+ */
+function resolveFirebaseConfig() {
+  const env = import.meta.env as Record<string, string | undefined>;
+  const override = (key: string): string | undefined => {
+    const v = env[`VITE_FIREBASE_${key}`];
+    return v && v.trim() ? v.trim() : undefined;
+  };
+  const apiKey = override("API_KEY");
+  const projectId = override("PROJECT_ID");
+  const appId = override("APP_ID");
+  // A Firebase web app needs at least an API key + project id to function.
+  // If neither is provided via env, fall back to the committed config so the
+  // app still boots in local/dev without forcing env setup.
+  if (!apiKey && !projectId) return fallbackConfig;
+  return {
+    ...fallbackConfig,
+    ...(apiKey ? { apiKey } : {}),
+    ...(projectId ? { projectId } : {}),
+    ...(appId ? { appId } : {}),
+    ...(override("AUTH_DOMAIN") ? { authDomain: override("AUTH_DOMAIN") as string } : {}),
+    ...(override("STORAGE_BUCKET") ? { storageBucket: override("STORAGE_BUCKET") as string } : {}),
+    ...(override("MESSAGING_SENDER_ID") ? { messagingSenderId: override("MESSAGING_SENDER_ID") as string } : {}),
+    ...(override("FIRESTORE_DATABASE_ID") ? { firestoreDatabaseId: override("FIRESTORE_DATABASE_ID") as string } : {}),
+    ...(override("OAUTH_CLIENT_ID") ? { oAuthClientId: override("OAUTH_CLIENT_ID") as string } : {}),
+  };
+}
+
+const firebaseConfig = resolveFirebaseConfig();
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
