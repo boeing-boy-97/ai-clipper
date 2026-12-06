@@ -52,5 +52,9 @@ services:
         value: supabase
       - key: SUPABASE_STORAGE_BUCKET
         value: ac-media
+      # Opt-in, and must match the worker's YOUTUBE_DOWNLOAD_ENABLED: the API
+      # advertises "youtube_download": true only when this is "true", and the
+      # worker defaults to the same off-state. Leave as "false" unless the
+      # worker is fully configured (yt-dlp + ffmpeg) and the content is owned.
       - key: YOUTUBE_DOWNLOAD_ENABLED
         value: "false"
