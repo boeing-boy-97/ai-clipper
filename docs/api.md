@@ -211,6 +211,26 @@ POST   /automation/:id/cancel         # { run_id }
 GET    /automation/runs/:runId        # run + linked job + checkpoint
 ```
 
+**Scheduling.** `schedule.intervalMinutes` (15–10080) makes a workflow due; omit it and the workflow
+only ever runs when a human presses Run. `next_run_at` is computed on write and is the only thing
+the scheduler trusts — a stored schedule with no `next_run_at` is never started.
+
+**Internal endpoints** (mounted outside user auth, require `x-worker-token`):
+
+```http
+POST /automation/tick                 # start every due workflow; { started[], skipped[], due }
+POST /automation/runs/:runId/handoff  # apply the workflow's consent mode to a finished run
+```
+
+Both may act on other tenants' workflows by design (they are the scheduler and the pipeline), so the
+worker token is the only acceptable identity. They answer 403 to anything else: a browser session
+cannot trigger another user's automation or publishing.
+
+**Consent hand-off.** When a run's clips exist, the hand-off creates publishing jobs through the
+same `createPublishingJobs` path a manual post uses, and approves them only if `auto_publish` is
+set. With `auto_approve` off it queues nothing and says so (`reason: "workflow requires manual
+approval"`).
+
 **Consent modes** map to two stored flags so the rule is auditable in the database:
 
 | `mode` | `auto_approve` | `auto_publish` | Behaviour |
@@ -226,6 +246,24 @@ Enforced rules (each covered by a smoke test):
 - Only one run per workflow at a time — two runs would double AI spend and render the same source twice.
 - Starting a run requires an attached source whose `import_status` is `ready`.
 - Any other tenant's workflow returns `not_found`, never `forbidden`, so ids cannot be enumerated.
+
+### Publish duplicate prevention
+
+Two properties, both enforced in the database and both covered by tests:
+
+1. **Claim** — `update … where status='queued'` elects exactly one worker. Verified: three
+   concurrent claims yield one winner.
+2. **Completion** — every terminal write is fenced on `locked_by`, so a worker whose lease lapsed
+   cannot record `published`. Verified with a harness that previously admitted *both* writers:
+   unfenced `[1, 1]`, fenced `[1, 0]`, and the winner's `external_post_id` survives.
+
+A lease that expires mid-publish is ambiguous (the upload may have landed), so it is parked in
+`needs_attention` with `lease_expired` and a notification — never requeued. Retrying an ambiguous
+upload is how duplicates are made.
+
+Retryable failures set `next_attempt_at` with exponential backoff (15s → 30m). The curve is
+identical in `backend/src/services/publisherService.ts`, `publisher/app/retry.py` and
+`worker/app/database/repository.py`, and each of the three suites asserts the same table.
 
 ### Checkpoints
 

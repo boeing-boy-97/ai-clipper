@@ -77,3 +77,41 @@ within 1.5 s, non-trivial size. A clip that fails validation is marked failed �
 * Add workers horizontally — claiming is atomic, so N workers are safe.
 * Move heavy renders to a bigger instance before adding concurrency.
 * Swap `scripts/smoke-test.sh` into CI for a deployment gate.
+
+
+## Failure handling and concurrency (hardening pass)
+
+```
+                      ┌───────────────────────────────────────────────┐
+  POST /automation/tick │ claim due workflow: update … where next_run_at = <read value>
+                      │   loser updates 0 rows → skips, never double-starts
+                      └───────────────────────────────────────────────┘
+                                        │ startRun (one run per workflow)
+                                        ▼
+  ac_jobs  ──► worker claims (status CAS) ──► stages ──► complete_job
+                                        │                 └─ closes ac_workflow_runs
+                                        ▼
+                      POST /automation/runs/:id/handoff (worker token)
+                                        │ consent mode
+                                        ▼
+  ac_publishing_jobs ──► claim (CAS) ──► adapter ──► fenced terminal write (locked_by)
+                                        │
+                                        └─ expired lease ⇒ needs_attention (+ notify)
+```
+
+**Why three fences.** Each guards a different window, and each was added because a specific
+failure was observed or reproduced:
+
+| Fence | Window it closes |
+|---|---|
+| Partial unique index on `ac_jobs` | Two concurrent process requests both inserting |
+| `status` CAS on claim | Two workers claiming the same publish |
+| `locked_by` on terminal write | A worker whose lease lapsed completing a job it no longer owns |
+| `next_run_at` CAS on automation claim | Two schedulers starting the same workflow |
+
+**Retry scheduling.** `next_attempt_at` is set on every retryable failure and filtered in every claim
+query. Without it, a rate-limited provider had its entire attempt budget spent within seconds.
+
+**Bookkeeping.** A job's workflow run is closed when the job finishes, fails terminally or is
+cancelled; a *retry* deliberately leaves it open. A run that is never closed blocks its workflow
+forever, because `startRun` refuses while another run is running.

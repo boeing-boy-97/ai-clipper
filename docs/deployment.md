@@ -24,11 +24,13 @@ The schema lives in the **`autoclipper`** Supabase project. It was applied as th
 `ai_clipper_init` and `ai_clipper_rls_policies`. To rebuild elsewhere:
 
 ```bash
-psql "$DATABASE_URL" -f database/migrations/001_init.sql
-psql "$DATABASE_URL" -f database/migrations/002_integrations_publishing.sql
-psql "$DATABASE_URL" -f database/migrations/003_notifications_kinds.sql
-psql "$DATABASE_URL" -f database/migrations/004_user_settings.sql
+# Apply in order — later migrations depend on earlier tables.
+for m in database/migrations/*.sql; do psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$m"; done
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f database/policies/001_rls.sql
 ```
+
+Every file is idempotent (`if not exists` / `drop policy if exists`), so re-running the loop on an
+existing database is safe.
 
 Migrations applied after the initial build (kept in sync with the live project):
 
@@ -36,12 +38,17 @@ Migrations applied after the initial build (kept in sync with the live project):
 |---|---|
 | `003_notifications_kinds.sql` | `ac_notifications.kind/dedupe_key/job_id`, dedupe unique index, `kind` check constraint |
 | `004_user_settings.sql` | `ac_user_settings` + RLS + backfill + create-on-signup trigger |
+| `005_render_style_and_metrics.sql` | metrics unique key, `ac_clips.pending_style`, `ac_clips.metadata` |
+| `006_automation_checkpoints.sql` | `schedule_settings`, `ac_jobs.checkpoint` + `workflow_run_id`, due-publish index |
+| `007_concurrency_guards.sql` | one active process job per project (partial unique index), `next_attempt_at` backoff columns, `next_run_at` for automation scheduling |
 | `003_platform_metrics_unique` | unique `(user_id, platform, external_post_id)` so metric upserts are idempotent |
 | `clip_pending_style` | `ac_clips.pending_style` jsonb for caption/framing overrides |
 | profile suspension | `ac_profiles.suspended_at/suspended_reason` + partial index |
 
-`database/policies/001_rls.sql` is **documentation, not executable SQL** — see
-`docs/audit.md` §2.3 for what that means for authorisation.
+`database/policies/001_rls.sql` **is executable SQL** as of the hardening pass and covers every
+`ac_*` table plus the storage bucket. It previously held only prose, which meant a fresh
+environment could not be provisioned from the repo and hid the fact that six tables had RLS enabled
+with no policies. See `docs/REPOSITORY_AUDIT.md` §8.1.
 
 Grab from Project Settings → API: `SUPABASE_URL`, anon key, **service_role** key.
 The bucket `ac-media` (private) is created by the migration.

@@ -5,10 +5,13 @@ moments, cuts them to vertical clips with burned-in captions, and serves them (p
 in a dashboard.
 
 This repo is a working, deployable monorepo — not a mock. Verified as of 2026-12-06:
-**45/45 API smoke tests + 29/29 integration tests pass against a live Supabase project**,
-**21 worker + 11 publisher + 6 backend unit tests pass**, the frontend has **no failing
-network calls across all 13 authenticated routes** (checked in a real browser), and **FFmpeg rendering has
-been run for 9:16, 1:1 and 16:9 with subtitles**.
+**193 automated checks pass** against a live Supabase project — backend 13, worker 43,
+publisher 15, API smoke 57, integration smoke 29, and a 36-check cross-tenant isolation suite —
+plus **no failing network calls or JS errors across all 13 authenticated routes** in a real browser.
+Both dependency audits report **0 vulnerabilities**.
+
+The numbers in this section were re-measured after the hardening pass in
+[`docs/REPOSITORY_AUDIT.md`](docs/REPOSITORY_AUDIT.md); earlier revisions quoted smaller suites.
 
 What is *not* verified is anything that needs credentials or approval we do not have:
 live YouTube/Instagram publishing, real transcription/AI output, and OAuth consent screens.
@@ -199,5 +202,9 @@ editor. Tokens, component library, per-feature CSS layout and the page inventory
 * `docs/deployment.md` — Railway + Vercel + R2 + Upstash, step by step
 * `docs/api.md` — request/response examples
 * `docs/security.md` — threat model and checklist
+* `docs/REPOSITORY_AUDIT.md` — the hardening audit: what was broken, with evidence
+* `docs/IMPROVEMENT_PLAN.md` — each fix with root cause, risk and verification
+* `docs/TESTING.md` — every suite, how to run it, and what it actually proves
+* `docs/KNOWN_LIMITATIONS.md` — what is not done, and what that costs
 * `docs/publishing.md` — credential manager, OAuth flows, adapters, duplicate prevention
 * `docs/roadmap.md` — what to build after this milestone

@@ -163,3 +163,76 @@ Railway native runtimes). They should be deleted to avoid implying a supported p
   invalidation on role/suspension change.
 - **FFmpeg** commands are built only from validated numbers and enums, passed as an argv list
   (no shell), so AI or transcript text cannot reach a command line.
+
+
+---
+
+## 2.5 Findings from the production-hardening pass (2026-12-06)
+
+Each of these was found by reading the code and then **proved** with a harness against the live
+database or the running API. The full reasoning lives in [`REPOSITORY_AUDIT.md`](REPOSITORY_AUDIT.md)
+and [`IMPROVEMENT_PLAN.md`](IMPROVEMENT_PLAN.md).
+
+### 2.5.1 Terminal publish write was unfenced (Critical — fixed)
+
+`processJob` and `publish_one` completed a job with `update … set status='published' where id = $1`.
+The *claim* was already atomic (measured: 3 concurrent claims elect exactly 1), but the completion
+was not, so two writers that both held the job could both commit and the second overwrote
+`external_post_id` — after both uploads had reached the platform. The database showed one row and
+the duplicate was invisible.
+
+Harness result before the fix: `unfenced 'published' writes that succeeded: [1, 1]`.
+After fencing on `locked_by`: `[1, 0]`, with the winner's post id intact.
+
+### 2.5.2 Expired publish leases were never recovered (High — fixed)
+
+Nothing looked at `status='publishing'` with a past `lease_expires_at`, so a worker crash mid-upload
+left the post "in progress" forever with no notification. Now swept into `needs_attention` — never
+requeued, because retrying an ambiguous upload is how duplicates are created.
+
+### 2.5.3 Retry backoff was dead code (High — fixed)
+
+`publisher/app/retry.py::backoff_seconds` existed and was never called; both retry paths requeued
+immediately, spending the entire attempt budget within seconds against a rate-limited provider. Now
+persisted as `next_attempt_at` and filtered in every claim query, with the same curve asserted in
+all three runtimes so they cannot drift apart.
+
+### 2.5.4 Automation schedules were stored but never enforced (High — fixed)
+
+`schedule_settings` and its API contract promised a scheduler that did not exist, and
+`auto_approve`/`auto_publish` were written and never acted on. `runDueWorkflows` (compare-and-set on
+`next_run_at`, `maxPerDay` enforced) and `handOffRunToPublishing` (reusing the manual publish path)
+now implement them. Omitting `intervalMinutes` means the workflow never auto-starts.
+
+### 2.5.5 Workflow runs were never closed (High — fixed)
+
+A completed job left its run `running` forever, and `startRun` refuses while a run is running — so
+one successful run bricked the automation permanently. `complete_job`/`fail_job` close the run; a
+retry deliberately does not.
+
+### 2.5.6 Ownership mismatches answered 403, not 404 (Medium — fixed)
+
+Most services threw `forbidden()` where the automation service threw `not_found()`, so callers could
+distinguish "exists but not yours" from "does not exist" — an enumeration oracle over UUIDs. All
+ownership checks are now uniformly `not_found`. The tenant-isolation suite asserts this for 24
+resource/verb combinations.
+
+### 2.5.7 Six tables had RLS enabled with no policies (High — fixed)
+
+`ac_audit_logs`, `ac_oauth_app_configs`, `ac_oauth_states`, `ac_oauth_tokens`,
+`ac_provider_credentials`, `ac_workflow_runs`. Failing closed is why nothing leaked, but the gap
+was real and `database/policies/001_rls.sql` was comment-only prose, so a fresh environment could
+not be provisioned from the repo. Owner policies were added where a user legitimately owns the rows;
+the four secret tables are documented as intentionally deny-all; clients lost `UPDATE` on `ac_jobs`.
+
+### 2.5.8 Two processing jobs could start for one project (High — fixed)
+
+`createProcessJob` was a SELECT-then-INSERT with no constraint behind it. A partial unique index
+(`ac_jobs_one_active_process_idx`) makes it a database guarantee: three parallel inserts now yield
+1 accepted, 2 rejected.
+
+### 2.5.9 Demo mode was reachable in a misconfigured production build (Medium — fixed)
+
+`DEMO` was implied by missing config, so a production deploy without `VITE_SUPABASE_URL` silently
+simulated clips and reported fake completions. A production build now shows a named configuration
+error; `VITE_ALLOW_DEMO=true` is the explicit opt-in for a public demo.
