@@ -426,6 +426,33 @@ def run_render_job(job: dict) -> dict:
 
 
 # ─────────────────────────────────────────────────────────────────
+def _handoff_to_publishing(job: dict) -> None:
+    """Ask the API to apply the automation's consent mode once clips exist.
+
+    Best effort by design: a workflow with `auto_approve` off, no target accounts, or an API that is
+    briefly unavailable must not turn a successful render into a failed job. The clips are already
+    saved and visible; the worst case is that a human publishes them from the queue.
+    """
+    run_id = job.get("workflow_run_id")
+    if not run_id:
+        return
+    if not CONFIG.api_internal_url or not CONFIG.worker_token:
+        log.info("job %s: no API_INTERNAL_URL/WORKER_TOKEN — skipping publishing hand-off", job.get("id"))
+        return
+    url = f"{CONFIG.api_internal_url.rstrip('/')}/api/v1/automation/runs/{run_id}/handoff"
+    try:
+        import httpx
+
+        with httpx.Client(timeout=30.0) as client:
+            r = client.post(url, headers={"x-worker-token": CONFIG.worker_token})
+        if r.status_code >= 400:
+            log.warning("publishing hand-off for run %s -> %s %s", run_id, r.status_code, r.text[:200])
+            return
+        log.info("publishing hand-off for run %s: %s", run_id, r.text[:300])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("publishing hand-off for run %s failed: %s", run_id, exc)
+
+
 def run_job(job: dict) -> dict:
     kind = job.get("kind", "process")
     try:
@@ -434,6 +461,7 @@ def run_job(job: dict) -> dict:
         else:
             result = run_process_job(job)
         repository.complete_job(job["id"], result)
+        _handoff_to_publishing(job)
         return result
     except StageCancelled:
         log.warning("job %s cancelled", job["id"])

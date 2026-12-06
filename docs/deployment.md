@@ -12,7 +12,8 @@ Google AI Studio (Gemini).
 |---|---|---|
 | `JWT_SECRET` | ≥ 16 chars | A random per-process fallback would invalidate every session on each restart and let instances disagree. |
 | `CREDENTIAL_ENCRYPTION_KEY` | base64 of **exactly** 32 bytes (`openssl rand -base64 32`) | Provider keys and OAuth tokens are encrypted with it. An empty default would silently store them unprotected. |
-| `WORKER_TOKEN` | random string | Shared secret the publisher tick presents; also used by `/publishing/tick`. |
+| `WORKER_TOKEN` | random string | Shared secret for the trusted internal endpoints: `POST /publishing/tick`, `POST /automation/tick` and `POST /automation/runs/:id/handoff`. Rotating it immediately stops any caller holding the old value. |
+| `API_INTERNAL_URL` | worker/publisher only | Base URL of the API. Required for the automation hand-off: without it a finished run does not create publishing jobs and every workflow behaves manually. |
 
 In development these fall back to clearly-named `dev-only-*` values. In production the process
 throws at startup with the variable name, so a misconfigured deploy fails fast instead of

@@ -33,6 +33,13 @@ class Config:
     )
 
     redis_url: str = os.getenv("REDIS_URL", "")
+
+    # Automation hand-off. A finished run whose workflow has auto_approve set must create publishing
+    # jobs; that decision lives in the API (one implementation, reusing the publishing state machine
+    # and duplicate guards), so the worker calls it with the shared worker token. Left blank, the
+    # worker skips the call and the workflow behaves like a manual one — no silent half-feature.
+    api_internal_url: str = os.getenv("API_INTERNAL_URL", "")
+    worker_token: str = os.getenv("WORKER_TOKEN", "")
     worker_poll_seconds: float = float(os.getenv("WORKER_POLL_SECONDS", "5"))
     worker_id: str = os.getenv("WORKER_ID", f"worker-{os.getpid()}")
 

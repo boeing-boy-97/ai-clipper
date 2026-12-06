@@ -41,3 +41,65 @@ def test_humanise_is_readable():
     assert humanise(60) == "1m"
     assert humanise(240) == "4m"
     assert humanise(1800) == "30m"
+
+
+# ── workflow-run bookkeeping ────────────────────────────────────────────────
+def test_completing_a_job_closes_its_workflow_run():
+    """A finished job must not leave its run `running` forever.
+
+    `startRun` refuses to start while another run of the same workflow is running, so a run that is
+    never closed bricks its automation permanently — the workflow looks busy on every tick and the
+    Run button fails with "already running" forever.
+    """
+    from app.database import repository as repo_module
+
+    calls = []
+
+    class FakeRepo(repo_module.Repository):
+        def update(self, table, match, values):  # type: ignore[override]
+            calls.append((table, dict(match), dict(values)))
+            return [{}]
+
+    FakeRepo().complete_job("job-1", {"clips": 3})
+
+    run_writes = [c for c in calls if c[0] == "ac_workflow_runs"]
+    assert run_writes, "complete_job must close the workflow run"
+    _, match, values = run_writes[0]
+    assert match["job_id"] == "eq.job-1"
+    assert match["status"] == "eq.running", "only a running run may be closed"
+    assert values["status"] == "completed"
+
+
+def test_a_failed_job_closes_the_run_as_failed():
+    from app.database import repository as repo_module
+
+    calls = []
+
+    class FakeRepo(repo_module.Repository):
+        def update(self, table, match, values):  # type: ignore[override]
+            calls.append((table, dict(match), dict(values)))
+            return [{}]
+
+    repo = FakeRepo()
+    status = repo.fail_job({"id": "job-2", "attempts": 3, "max_attempts": 3}, "media_error", "bad file")
+    assert status == "failed"
+    run_writes = [c for c in calls if c[0] == "ac_workflow_runs"]
+    assert run_writes and run_writes[0][2]["status"] == "failed"
+
+
+def test_a_retry_does_not_close_the_run():
+    """A retry is not an outcome: the run must stay running so the guarded start still holds."""
+    from app.database import repository as repo_module
+
+    calls = []
+
+    class FakeRepo(repo_module.Repository):
+        def update(self, table, match, values):  # type: ignore[override]
+            calls.append((table, dict(match), dict(values)))
+            return [{}]
+
+    status = FakeRepo().fail_job(
+        {"id": "job-3", "attempts": 1, "max_attempts": 3}, "provider_timeout", "timed out"
+    )
+    assert status == "retrying"
+    assert not [c for c in calls if c[0] == "ac_workflow_runs"], "a retry must leave the run open"

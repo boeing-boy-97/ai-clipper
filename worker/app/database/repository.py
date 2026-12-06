@@ -117,6 +117,21 @@ class Repository:
             "status": "completed", "stage": "completed", "progress": 100,
             "message": "Clips are ready", "result": result, "finished_at": "now()", "locked_by": None,
         })
+        self.release_workflow_run(job_id, "completed")
+
+    def release_workflow_run(self, job_id: str, status: str) -> None:
+        """Close the automation run that owns this job.
+
+        The run used to stay `running` forever, because nothing ever finished it. That is not
+        cosmetic: `startRun` refuses to start while another run of the same workflow is `running`,
+        so one completed job silently bricked its automation permanently — and the scheduler would
+        keep reporting the workflow as busy on every tick.
+        """
+        try:
+            self.update("ac_workflow_runs", {"job_id": f"eq.{job_id}", "status": "eq.running"},
+                        {"status": status, "finished_at": "now()"})
+        except Exception:  # noqa: BLE001 — bookkeeping must never fail the job
+            log.exception("could not close the workflow run for job %s", job_id)
 
     def fail_job(self, job: dict, code: str, message: str) -> str:
         """Returns the resulting status: 'retrying' or 'failed'."""
@@ -140,6 +155,7 @@ class Repository:
             "status": "failed", "error_code": code, "error_message": message[:900],
             "message": "Processing failed", "finished_at": "now()", "locked_by": None,
         })
+        self.release_workflow_run(job["id"], "failed")
         return "failed"
 
     def cancelled(self, job_id: str) -> bool:
