@@ -17,13 +17,13 @@ Verification commands and their current results:
 
 | Suite | Result |
 |---|---|
-| `bash scripts/smoke-test.sh` | **45 passed, 0 failed** (live Supabase + local API) |
+| `bash scripts/smoke-test.sh` | **45 passed, 0 failed** (live Supabase + local API; 39 checks, some run twice) |
 | `bash scripts/smoke-test-integrations.sh` | **29 passed, 0 failed** |
 | `worker: python3 -m pytest tests` | **21 passed** |
 | `publisher: python3 -m pytest tests` | **11 passed** |
 | `backend: npm test` (node:test) | **6 passed** |
 | `tsc --noEmit` (backend, frontend) | clean |
-| Browser pass over 14 routes | **0 failing requests**, 0 console errors |
+| Browser pass over 11 authenticated routes (+3 public) | **0 failing requests**, 0 console errors |
 
 ---
 
