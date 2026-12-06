@@ -1,8 +1,15 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { StatusBadge } from "../../components/feedback/StatusBadge";
 import { SkipLink } from "../../components/feedback/SkipLink";
 import { Logo } from "../../components/brand/Logo";
 import "./Landing.css";
+
+const NAV_LINKS = [
+  { to: "#workflow", label: "Workflow" },
+  { to: "#platform", label: "Platform" },
+  { to: "#rights", label: "Rights" },
+];
 
 const STEPS = [
   ["Import", "Paste a YouTube link or upload the original file. We read the title, channel and duration so you can confirm the right source."],
@@ -19,21 +26,52 @@ const METRICS = [
 ];
 
 export default function Landing() {
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  // Close the mobile menu on Escape so keyboard users can dismiss it.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMenuOpen(false); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
+
   return (
     <div className="landing">
       <SkipLink />
       <header className="landing__nav">
-        <Link to="/" className="landing__brand">
+        <Link to="/" className="landing__brand" onClick={() => setMenuOpen(false)}>
           <Logo size={30} />
         </Link>
         <nav className="landing__nav-links" aria-label="Primary">
-          <a href="#workflow">Workflow</a>
-          <a href="#platform">Platform</a>
-          <a href="#rights">Rights</a>
+          {NAV_LINKS.map((l) => (
+            <a key={l.to} href={l.to}>{l.label}</a>
+          ))}
           <Link className="btn btn--secondary btn--sm" to="/login">Sign in</Link>
           <Link className="btn btn--primary btn--sm" to="/signup">Start free</Link>
         </nav>
+        <button
+          className="landing__menu-btn"
+          type="button"
+          aria-label="Toggle navigation menu"
+          aria-expanded={menuOpen}
+          aria-controls="landing-mobile-menu"
+          onClick={() => setMenuOpen((v) => !v)}
+        >
+          <span aria-hidden>☰</span>
+        </button>
       </header>
+      {menuOpen && (
+        <div className="landing__mobile-menu" id="landing-mobile-menu">
+          <nav aria-label="Primary mobile">
+            {NAV_LINKS.map((l) => (
+              <a key={l.to} href={l.to} onClick={() => setMenuOpen(false)}>{l.label}</a>
+            ))}
+            <Link className="btn btn--secondary btn--sm" to="/login" onClick={() => setMenuOpen(false)}>Sign in</Link>
+            <Link className="btn btn--primary btn--sm" to="/signup" onClick={() => setMenuOpen(false)}>Start free</Link>
+          </nav>
+        </div>
+      )}
 
       <main id="main-content">
       <section className="landing__hero">

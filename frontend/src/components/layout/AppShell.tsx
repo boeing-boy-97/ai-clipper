@@ -47,6 +47,20 @@ const GROUPS: NavGroup[] = [
 export function AppShell({ children, email }: { children: React.ReactNode; email?: string | null }) {
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
+
+  // When the off-canvas drawer is open, lock page scroll and close on Escape so the
+  // mobile navigation behaves like a real application instead of a stuck overlay.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMenuOpen(false); };
+    document.addEventListener("keydown", onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [menuOpen]);
   // Role comes from the API, not from the token: hiding a nav item is a courtesy, the server
   // still enforces every admin route. Unknown role hides admin items rather than showing them.
   const [isAdmin, setIsAdmin] = useState(false);

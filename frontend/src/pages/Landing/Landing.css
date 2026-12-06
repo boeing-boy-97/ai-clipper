@@ -98,3 +98,47 @@
 }
 .landing__footer-links { display: flex; gap: var(--s-4); }
 .landing__footer-links a { color: var(--text-secondary); }
+
+/* ── mobile nav ──
+   On small screens the inline link row is too wide, so it collapses into a
+   hamburger that opens a stacked menu — the same pattern the app shell uses. */
+.landing__menu-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px; height: 36px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  color: var(--text-secondary);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.landing__menu-btn:hover { background: var(--surface-hover); color: var(--text); }
+.landing__menu-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+.landing__mobile-menu { display: none; }
+
+@media (max-width: 768px) {
+  .landing__nav { padding-bottom: var(--s-4); }
+  .landing__nav-links { display: none; }
+  .landing__menu-btn { display: inline-flex; }
+  .landing__mobile-menu {
+    display: block;
+    margin-bottom: var(--s-5);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+    padding: var(--s-3);
+  }
+  .landing__mobile-menu nav { display: flex; flex-direction: column; gap: var(--s-1); }
+  .landing__mobile-menu a:not(.btn) {
+    padding: 10px 4px;
+    font-size: var(--fs-sm);
+    color: var(--text-secondary);
+  }
+  .landing__mobile-menu a:not(.btn):hover { color: var(--text); text-decoration: none; }
+  .landing__mobile-menu .btn { width: 100%; justify-content: center; }
+}
