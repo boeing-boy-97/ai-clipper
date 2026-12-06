@@ -110,3 +110,76 @@ def test_adapter_constraints_match_platform_docs():
     assert yt.requires_public_url is False, "YouTube uploads bytes"
     assert ig.requires_public_url is True, "Meta fetches the media itself"
     assert ig.requires_professional_account is True
+
+
+def test_backoff_curve_matches_the_worker_and_the_api():
+    """Three runtimes must agree on the retry curve, or one claims the job early.
+
+    Mirrored in worker/tests/test_retry_and_fencing.py and in
+    backend/src/services/publisherService.ts::backoffMs.
+    """
+    expected = [(1, 15), (2, 60), (3, 240), (4, 960), (5, 1800), (9, 1800)]
+    for attempt, seconds in expected:
+        assert backoff_seconds(attempt) == seconds, f"attempt {attempt}"
+
+
+def test_retryable_failure_actually_schedules_a_delay():
+    # The publisher used to requeue immediately, so classify() alone proved nothing.
+    from app.queue.worker import _retry_delay_seconds
+
+    assert _retry_delay_seconds(1, "provider_timeout") == 15
+    assert _retry_delay_seconds(2, "rate_limited") == 60
+    # Fatal codes are never retried, so they never get a delay.
+    assert _retry_delay_seconds(1, "token_invalid") is None
+
+
+def test_fenced_update_keys_on_the_lease_owner():
+    """The duplicate-publish guard: a terminal write must name the lease holder.
+
+    An unfenced `set status='published' where id = $1` lets the loser of a reclaim overwrite the
+    winner's external_post_id *after* both uploads reached the platform, hiding the duplicate.
+    """
+    from app.queue import worker as w
+
+    captured = {}
+
+    class FakeDb:
+        def update(self, table, match, values):
+            captured["table"] = table
+            captured["match"] = dict(match)
+            captured["values"] = dict(values)
+            return [{"id": "job-1"}]
+
+    original = w.db
+    w.db = FakeDb()  # type: ignore[assignment]
+    try:
+        rows = w._fenced_update(
+            {"id": "job-1", "locked_by": "worker-a", "status": "publishing"},
+            {"status": "published"},
+        )
+    finally:
+        w.db = original  # type: ignore[assignment]
+
+    assert rows, "the lease holder must be allowed to finish the job"
+    assert captured["match"]["locked_by"] == "eq.worker-a", captured["match"]
+    assert captured["match"]["status"] == "eq.publishing", "only an in-flight job may be completed"
+    assert captured["match"]["id"] == "eq.job-1"
+
+
+def test_fenced_update_fails_closed_without_an_owner():
+    """A job row with no recorded owner must not be completable by anyone."""
+    from app.queue import worker as w
+
+    class FakeDb:
+        def update(self, table, match, values):
+            # No locked_by in the selector means the write would be unfenced: refuse it.
+            assert "locked_by" in match or match.get("status") != "eq.publishing", match
+            return []
+
+    original = w.db
+    w.db = FakeDb()  # type: ignore[assignment]
+    try:
+        rows = w._fenced_update({"id": "job-2", "locked_by": None}, {"status": "published"})
+    finally:
+        w.db = original  # type: ignore[assignment]
+    assert rows == [], "an ownerless row must not report success"

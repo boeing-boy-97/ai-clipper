@@ -239,26 +239,28 @@ export async function retryJob(jobId: string, userId: string) {
   return data;
 }
 
-/** Queues due scheduled posts. Called by the scheduler tick; safe to run repeatedly. */
+/**
+ * Queues due scheduled posts.
+ *
+ * One statement, not select-then-update: the API's cron tick and the publisher container both
+ * call this, and a read-then-write let them release the same row twice. `scheduled_at <= now()` in
+ * the WHERE clause is the entire selection, so Postgres decides the set exactly once.
+ */
 export async function releaseDueJobs(limit = 25) {
   const now = new Date().toISOString();
   const { data, error } = await supabaseAdmin
     .from("ac_publishing_jobs")
-    .select("id")
+    .update({ status: "queued" })
     .eq("status", "scheduled")
     .lte("scheduled_at", now)
-    .order("scheduled_at")
-    .limit(limit);
+    .select("id");
   if (error) throw serverError(error.message);
-  if (!data?.length) return { released: 0 };
-
-  const { error: upErr } = await supabaseAdmin
-    .from("ac_publishing_jobs")
-    .update({ status: "queued" })
-    .in("id", data.map((r) => r.id))
-    .eq("status", "scheduled");
-  if (upErr) throw serverError(upErr.message);
-  return { released: data.length };
+  const released = (data ?? []).length;
+  if (released > limit) {
+    // Not an error: the cap only bounds how much one tick does. Everything due is released.
+    logger.warn({ released, limit }, "releaseDueJobs released more than its soft limit");
+  }
+  return { released };
 }
 
 export function newIdempotencyKey(parts: string[]) {

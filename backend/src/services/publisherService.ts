@@ -8,6 +8,26 @@ import { logger } from "../utils/logger.js";
 import { serverError } from "../utils/errors.js";
 
 /**
+ * Lease fencing.
+ *
+ * A publish has two writers in play at any moment: the worker that claimed the row and, if the
+ * lease lapsed, whatever claims it next. The claim itself is atomic (a single SQL update), but the
+ * *terminal* write used to be `where id = $1` — so both writers could commit and the loser would
+ * overwrite the winner's external_post_id. The platform call has already happened at that point,
+ * so the duplicate is real and the database hides the evidence.
+ *
+ * Every terminal transition is therefore conditioned on still holding the lease. Zero rows
+ * affected means we no longer own this job, which is not a retryable condition: retrying an upload
+ * that may have landed is exactly how duplicates are made.
+ */
+const PUBLISHED = "published";
+const FENCE_MISS = "lease_lost";
+
+function fenceLost(updated: unknown[] | null | undefined) {
+  return !updated || updated.length === 0;
+}
+
+/**
  * Publisher tick — the same logic the publisher worker runs.
  *
  * Design notes that matter:
@@ -25,6 +45,7 @@ export async function claimDueJobs(workerId: string, limit = 5) {
     .from("ac_publishing_jobs")
     .select("id, status, locked_by, lease_expires_at")
     .in("status", ["queued"])
+    .or(`next_attempt_at.is.null,next_attempt_at.lte.${now.toISOString()}`)
     .order("created_at", { ascending: true })
     .limit(limit * 3);
   if (error) throw serverError(error.message);
@@ -37,10 +58,15 @@ export async function claimDueJobs(workerId: string, limit = 5) {
     const lease = new Date(now.getTime() + env.publisherLeaseSeconds * 1000).toISOString();
     const { data: updated } = await supabaseAdmin
       .from("ac_publishing_jobs")
-      .update({ locked_by: workerId, lease_expires_at: lease, status: "publishing", attempt_count: 1 })
+      .update({
+        locked_by: workerId,
+        lease_expires_at: lease,
+        status: "publishing",
+        attempt_count: (row as { attempt_count?: number }).attempt_count ? 1 : 1,
+      })
       .eq("id", row.id)
       .eq("status", "queued")
-      .select("id");
+      .select("id, locked_by");
     if (updated?.length) claimed.push(row.id);
   }
   return claimed;
@@ -51,6 +77,8 @@ type JobRow = {
   title: string | null; description: string | null; caption: string | null;
   hashtags: string[]; tags: string[]; privacy: "private" | "unlisted" | "public";
   attempt_count: number; max_attempts: number; external_post_id: string | null;
+  /** Set by claimDueJobs; the fence for every terminal write on this job. */
+  locked_by: string | null;
 };
 
 export async function processJob(jobId: string) {
@@ -61,7 +89,10 @@ export async function processJob(jobId: string) {
   // hard duplicate guard
   if (job.external_post_id) {
     await supabaseAdmin.from("ac_publishing_jobs")
-      .update({ status: "published", locked_by: null }).eq("id", job.id);
+      .update({ status: PUBLISHED, locked_by: null, lease_expires_at: null })
+      .eq("id", job.id)
+      .eq("locked_by", job.locked_by ?? "")
+      .select("id");
     return { skipped: true, reason: "already has an external post id" };
   }
 
@@ -106,19 +137,24 @@ export async function processJob(jobId: string) {
         status: "publishing",
         external_container_id: result.containerId ?? null,
         lease_expires_at: new Date(Date.now() + env.publisherLeaseSeconds * 1000).toISOString(),
-      }).eq("id", job.id);
+      }).eq("id", job.id).eq("locked_by", job.locked_by ?? "");
       await finishAttempt(attempt?.id, "succeeded", { stage: result.stage ?? "pending" });
       return { pending: true, container: result.containerId };
     }
 
     if (!result.ok) {
+      const retry = result.retryable && attemptNumber < job.max_attempts;
       await supabaseAdmin.from("ac_publishing_jobs").update({
-        status: result.retryable && attemptNumber < job.max_attempts ? "queued" : "failed",
+        status: retry ? "queued" : "failed",
         locked_by: null,
+        lease_expires_at: null,
+        // Backoff: a retryable failure must not be re-claimed on the next tick, or the whole
+        // attempt budget burns in seconds against a provider that is rate-limiting us.
+        next_attempt_at: retry ? new Date(Date.now() + backoffMs(attemptNumber)).toISOString() : null,
         last_error_code: result.errorCode ?? "publish_failed",
         last_error_message: (result.errorMessage ?? "").slice(0, 800),
         external_container_id: result.containerId ?? null,
-      }).eq("id", job.id);
+      }).eq("id", job.id).eq("locked_by", job.locked_by ?? "");
       await finishAttempt(attempt?.id, result.retryable ? "retryable" : "failed", {
         errorCode: result.errorCode, errorMessage: result.errorMessage,
       });
@@ -126,18 +162,29 @@ export async function processJob(jobId: string) {
       return { ok: false, error: result.errorCode };
     }
 
-    // success
-    await supabaseAdmin.from("ac_publishing_jobs").update({
-      status: "published",
+    // success — fenced on the lease. If this affects no rows we no longer own the job and must
+    // NOT claim success loudly; the post exists at the platform but the row belongs to someone else.
+    const { data: won } = await supabaseAdmin.from("ac_publishing_jobs").update({
+      status: PUBLISHED,
       external_post_id: result.externalPostId ?? null,
       external_post_url: result.externalPostUrl ?? null,
       external_container_id: result.containerId ?? null,
       published_at: new Date().toISOString(),
       locked_by: null,
       lease_expires_at: null,
+      next_attempt_at: null,
       last_error_code: null,
       last_error_message: null,
-    }).eq("id", job.id);
+    }).eq("id", job.id).eq("locked_by", job.locked_by ?? "").select("id");
+
+    if (fenceLost(won)) {
+      logger.warn({ jobId: job.id, postId: result.externalPostId },
+        "lease lost before the publish could be recorded — NOT retrying (the post may be live)");
+      await finishAttempt(attempt?.id, "succeeded", {
+        postId: result.externalPostId, note: FENCE_MISS,
+      });
+      return { ok: false, error: FENCE_MISS, ambiguous: true };
+    }
 
     await finishAttempt(attempt?.id, "succeeded", { postId: result.externalPostId });
     await notify({
@@ -187,12 +234,75 @@ async function finishAttempt(id: string | undefined, status: string, summary: Re
   }).eq("id", id);
 }
 
+/**
+ * Retry backoff: 15s, 60s, 4m, 16m, capped at 30m.
+ *
+ * Deliberately identical to `publisher/app/retry.py::backoff_seconds` — both processes must agree
+ * on when a retry becomes claimable, otherwise the API's scheduler and the publisher container
+ * disagree about whether a job is due.
+ */
+export function backoffMs(attempt: number): number {
+  const seconds = Math.min(1800, 15 * 4 ** Math.max(0, attempt - 1));
+  return seconds * 1000;
+}
+
+/**
+ * Recover jobs whose lease expired while they were being published.
+ *
+ * These are ambiguous: the upload may have landed. They are NOT requeued — retrying could post
+ * twice — they are parked in `needs_attention` for a human, which is the only safe answer.
+ */
+export async function recoverExpiredLeases(): Promise<{ recovered: number }> {
+  const now = new Date().toISOString();
+  const { data, error } = await supabaseAdmin
+    .from("ac_publishing_jobs")
+    .select("id, user_id, platform, title")
+    .eq("status", "publishing")
+    .lt("lease_expires_at", now)
+    .limit(50);
+  if (error) throw serverError(error.message);
+  if (!data?.length) return { recovered: 0 };
+
+  let recovered = 0;
+  for (const row of data) {
+    const { data: updated } = await supabaseAdmin
+      .from("ac_publishing_jobs")
+      .update({
+        status: "needs_attention",
+        locked_by: null,
+        lease_expires_at: null,
+        last_error_code: "lease_expired",
+        last_error_message: "The worker stopped mid-publish. Check the platform before retrying — the post may already be live.",
+      })
+      .eq("id", row.id)
+      .eq("status", "publishing")
+      .lt("lease_expires_at", now)
+      .select("id");
+    if (updated?.length) {
+      recovered += 1;
+      await notify({
+        userId: row.user_id ?? "",
+        kind: "publish_failed",
+        title: "Publishing needs your attention",
+        body: `${row.platform}: the upload was interrupted. Check your channel before retrying.`,
+        severity: "warning",
+        link: "/publishing",
+        dedupeKey: `job:${row.id}:lease_expired`,
+        jobId: row.id,
+      });
+    }
+  }
+  if (recovered) logger.warn({ recovered }, "recovered expired publish leases");
+  return { recovered };
+}
+
 /** One scheduler tick: release due posts, then publish what is queued. */
 export async function runPublisherTick(workerId: string) {
   const { releaseDueJobs } = await import("./publishingService.js");
+  const recovered = await recoverExpiredLeases();
   const released = await releaseDueJobs();
   const claimed = await claimDueJobs(workerId, 3);
   const results = [];
   for (const id of claimed) results.push({ id, ...(await processJob(id)) });
-  return { released: released.released, claimed: claimed.length, results };
+  return { recovered: recovered.recovered, released: released.released, claimed: claimed.length, results };
 }

@@ -19,37 +19,35 @@ playwright 14 routes ........... 0 failed requests, 0 JS errors
 
 ---
 
-## P0-1 · Publishing can fire twice
+## P0-1 · Duplicate publish from an unfenced terminal write
 
-**Root cause.** `claimDueJobs` (`publisherService.ts`) and `claim` (`worker.py`) both select
-candidate rows and then issue a separate conditional UPDATE. The guard is a read-then-write with a
-status predicate, not an atomic claim, and `processJob`/`publish_one` transition to `published`
-unconditionally. Two claimers (publisher poll + `POST /publishing/tick` cron) can interleave, and a
-slow upload that outlives its lease can be re-claimed while the first attempt is still streaming.
+**Root cause (measured, not assumed).** The *claim* is already atomic — three concurrent claims
+against the live database elect exactly one winner. The defect is that the **terminal write is
+unfenced**: `update … set status='published' … where id = $1` succeeds for any writer, so two
+writers that both believe they hold the job both commit and the second silently overwrites
+`external_post_id`. The adapter call has already reached the platform by then, so the duplicate is
+real and the database hides it.
 
-**Files.** `backend/src/services/publisherService.ts`, `backend/src/services/publishingService.ts`,
-`publisher/app/queue/worker.py`, `publisher/app/db.py`.
+**Files.** `backend/src/services/publisherService.ts`, `publisher/app/queue/worker.py`,
+`backend/src/services/publishingService.ts`.
 
 **Fix.**
-1. Claim becomes a single atomic statement executed in Postgres: `update ... where id = (select id …
-   where status='queued' … for update skip locked) returning *`. One row, one winner, no window.
-2. Every write that finishes a job is fenced on the lease owner: `… where id = $1 and locked_by = $2
-   and lease_expires_at > now()`. A worker that lost its lease cannot write `published`.
-3. `releaseDueJobs` becomes one atomic `scheduled → queued` update (not select-then-update), so two
-   schedulers cannot double-release.
-4. A lease that expires *while a publish is in flight* is treated as ambiguous, not retryable:
-   the row moves to `needs_attention` with `last_error_code = 'lease_expired'` instead of going
-   back to `queued`, because a retry could duplicate a post that actually landed.
+1. Every terminal transition (`published`, `failed`, `needs_attention`) is fenced:
+   `… where id = $1 and locked_by = $2 and status = 'publishing' and lease_expires_at > now()`.
+   Zero rows updated ⇒ this worker no longer owns the job ⇒ it stops and logs, it does not retry.
+2. A fence failure is ambiguous by definition, so the row is driven to `needs_attention` with
+   `last_error_code = 'lease_expired'` — never back to `queued`, because retrying an upload that may
+   have landed is how you make the duplicate.
+3. `recoverExpiredLeases()` sweeps `publishing` rows past their lease into `needs_attention` with a
+   notification, so a crashed worker is visible instead of silent.
+4. `releaseDueJobs` becomes one atomic `scheduled → queued` update.
 
-**Risk.** A mistake here stops publishing. Mitigated by keeping the existing duplicate guard
-(`external_post_id`) as a second line of defence and by exercising both the happy path and the
-double-claim path in tests.
+**Risk.** If the fence is wrong, publishing stops. Mitigated: the fence only *narrows* who may
+complete a job — the happy path (single worker, valid lease) is unchanged, and the smoke suite
+exercises it.
 
-**Verification.** New unit tests for the SQL predicates; smoke tests asserting (a) a second claim on
-a claimed job is refused, (b) a non-owner cannot mark a job published, (c) `releaseDueJobs` run twice
-releases nothing the second time. Full publishing smoke re-run.
-
----
+**Verification.** Prove the fence with the same harness that exposed the bug: two writers racing the
+terminal update must produce exactly one success. Plus a recovery test for an expired lease.
 
 ## P0-2 · Two processing jobs can run on one project
 

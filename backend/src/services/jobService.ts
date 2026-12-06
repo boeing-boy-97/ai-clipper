@@ -78,10 +78,28 @@ export async function createProcessJob(params: {
     .single();
 
   if (error) {
+    /**
+     * 23505 is either the idempotency key or the partial unique index
+     * `ac_jobs_one_active_process_idx` (one active process job per project). Both mean "this work
+     * is already queued", so both return the existing row instead of an error.
+     *
+     * The SELECT above cannot prevent the race by itself — two requests can both see no active job
+     * and both insert — so the index is the real guarantee and this branch is how we honour it.
+     */
     if (error.code === "23505") {
-      const { data: existing } = await supabaseAdmin
-        .from("ac_jobs").select("*").eq("idempotency_key", params.idempotencyKey!).eq("user_id", params.userId).single();
-      return { job: existing, deduplicated: true };
+      const byKey = params.idempotencyKey
+        ? await supabaseAdmin.from("ac_jobs").select("*")
+            .eq("idempotency_key", params.idempotencyKey).eq("user_id", params.userId).maybeSingle()
+        : { data: null };
+      if (byKey.data) return { job: byKey.data, deduplicated: true };
+
+      const { data: running } = await supabaseAdmin.from("ac_jobs").select("*")
+        .eq("project_id", params.projectId).eq("user_id", params.userId)
+        .in("status", ["queued", "processing", "retrying"])
+        .order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (running) return { job: running, deduplicated: true };
+
+      throw conflict("A job for this project is already being created. Try again in a moment.");
     }
     throw serverError(error.message);
   }

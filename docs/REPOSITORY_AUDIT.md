@@ -125,23 +125,47 @@ regression.
 
 ## 6. Broken / incorrect functionality
 
-### 6.1 Scheduled publishing can publish **twice** (Critical)
+### 6.1 A publish can be sent twice when a lease lapses (Critical)
 
-`releaseDueJobs()` (`backend/src/services/publishingService.ts:242`) selects due jobs, then updates
-`status: "queued"` in a separate statement. The publisher workers
-(`publisher/queue/worker.py:claim`, `publisherService.claimDueJobs`) claim any `queued` job with a
-compare-and-set on `status = 'queued'`. Two schedulers — the publisher container polling itself
-**and** `POST /publishing/tick` when a Railway cron calls it — can both run `releaseDueJobs`, or a
-worker can claim a job while a tick is mid-flight.
+**Corrected after measurement.** I initially read `claimDueJobs` as a non-atomic read-then-write.
+A live concurrency test (3 simultaneous claims against the real database) disproved that: the claim
+update is a single SQL `UPDATE … WHERE status = 'queued'` and elected **exactly one** winner — the
+claim path is sound.
 
-The duplicate guard is `external_post_id` on the job row. That guard is **local**: it stops the
-*same row* being sent twice, but it cannot stop a row that was flipped to `queued` twice from being
-claimed by two workers in the same instant, because the claim only guards `status = 'queued'` and
-both workers can read `queued` before either writes `publishing`. The `published` transition is
-unconditional.
+The actual defect is downstream, and the same test exposed it:
 
-Impact: a user's clip can be uploaded to their channel twice. There is no compensating check and no
-platform-side idempotency key.
+```
+concurrent claim wins: [1, 0, 0]        ← claim is atomic, good
+unfenced 'published' writes that succeeded: [1, 1]   ← both lease-holders wrote 'published'
+```
+
+`processJob` (API) and `publish_one` (publisher) perform the **terminal write with no fencing on
+lease ownership**: `update ac_publishing_jobs set status='published' … where id = $1`. Any two
+writers that both believe they hold the job can both commit, the second overwriting
+`external_post_id` with a different platform id. By the time that write happens the adapter call has
+already reached the platform, so the duplicate exists at the provider no matter what the row says.
+
+Two ways two writers coexist today:
+
+- A publish that outlives its 5-minute lease: the row stays `publishing`, and nothing recovers it
+  (see 6.1b), while the job row is still considered claimable by a later release/retry path.
+- `POST /publishing/tick` (cron) running in the API process while the publisher container is
+  mid-publish on the same row.
+
+**Impact:** a user's clip can be uploaded to their channel twice, and the database will show a
+single row — so the evidence of the duplication is destroyed by the second write. This is the worst
+class of bug in the product: it spends the user's trust and cannot be undone.
+
+### 6.1b A lease that expires mid-publish is never recovered (High)
+
+The symmetric defect. `claimDueJobs` only ever looks at `status = 'queued'`; nothing sweeps rows left
+in `publishing` whose `lease_expires_at` has passed. A worker crash mid-upload therefore leaves the
+post `publishing` forever — no notification, no retry, no operator visibility. The user sees a post
+that never appears on their channel and a row that claims it is still in progress.
+
+The fix for 6.1 and 6.1b is one change: fence every terminal write on the lease, and route an
+expired lease to `needs_attention` (never back to `queued`) because a retry of an ambiguous upload is
+exactly how duplicates are made.
 
 ### 6.2 `ac_clips` has no processing lock (Critical by design assumption)
 
@@ -275,7 +299,7 @@ item. Summary:
 
 | # | Priority | Item |
 |---|---|---|
-| 1 | P0 | Atomic claim + lease ownership on publish so a job cannot be published twice |
+| 1 | P0 | Fence the terminal publish write on lease ownership + recover expired leases |
 | 2 | P0 | Database-enforced single active job per project (`createProcessJob`) |
 | 3 | P1 | Wire exponential backoff into both retry paths |
 | 4 | P1 | Real automation scheduler (due → run) + auto-publish hand-off, or remove the promise |

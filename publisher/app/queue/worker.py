@@ -2,6 +2,12 @@
 
 Claiming is atomic (`status=queued` -> `publishing` with a lease), so running several
 publisher instances is safe: only one can win a job.
+
+Every *terminal* write is additionally fenced on `locked_by`, because the claim only decides who
+starts a job. Two writers can still coexist (a lease that lapsed, or the API's cron tick running
+alongside this container), and an unfenced `set status='published' where id = $1` lets the loser
+overwrite the winner's external_post_id *after* both uploads already reached the platform. The
+database would then show one row and the duplicate would be invisible.
 """
 from __future__ import annotations
 
@@ -16,7 +22,7 @@ from app.adapters.registry import get_adapter
 from app.config import CONFIG
 from app.db import db
 from app.metadata import build_description, normalise_hashtags, validate_metadata
-from app.retry import classify
+from app.retry import backoff_seconds, classify
 from app.storage import storage
 from app.tokens import get_access_token
 
@@ -31,19 +37,29 @@ def _now() -> str:
 
 
 def release_due(limit: int = 25) -> int:
-    rows = db.select(
+    """Move due scheduled posts to `queued` in one statement.
+
+    Previously this selected the due rows and then updated each one individually, so two
+    schedulers (this container and the API's cron tick) could both release the same row.
+    """
+    rows = db.update(
         "ac_publishing_jobs",
-        {"status": "eq.scheduled", "scheduled_at": f"lte.{_now()}", "order": "scheduled_at.asc", "limit": str(limit)},
+        {"status": "eq.scheduled", "scheduled_at": f"lte.{_now()}"},
+        {"status": "queued"},
     )
-    for row in rows:
-        db.update("ac_publishing_jobs", {"id": f"eq.{row['id']}", "status": "eq.scheduled"}, {"status": "queued"})
-    return len(rows)
+    return len(rows or [])
 
 
 def claim(limit: int) -> list[dict]:
     candidates = db.select(
         "ac_publishing_jobs",
-        {"status": "eq.queued", "order": "created_at.asc", "limit": str(limit * 3)},
+        {
+            "status": "eq.queued",
+            # A retryable failure waits for its backoff window before it becomes claimable.
+            "or": f"(next_attempt_at.is.null,next_attempt_at.lte.{_now()})",
+            "order": "created_at.asc",
+            "limit": str(limit * 3),
+        },
     )
     claimed: list[dict] = []
     for row in candidates:
@@ -58,11 +74,38 @@ def claim(limit: int) -> list[dict]:
                 "locked_by": CONFIG.worker_id,
                 "lease_expires_at": lease,
                 "attempt_count": int(row.get("attempt_count") or 0) + 1,
+                "next_attempt_at": None,
             },
         )
         if updated:
             claimed.append(updated[0])
     return claimed
+
+
+def _retry_delay_seconds(attempt: int, error_code: str | None) -> int | None:
+    """Seconds to wait before a failed publish becomes claimable again.
+
+    Returns None for fatal codes: those are never retried, so they never wait either.
+    """
+    if classify(error_code) != "retryable":
+        return None
+    return backoff_seconds(attempt)
+
+
+def _fenced_update(job: dict, values: dict) -> list[dict]:
+    """Terminal write that only the lease holder may perform.
+
+    Matching on `locked_by` is what makes a duplicate impossible: a worker that lost its lease
+    updates zero rows and must treat the outcome as unknown rather than successful.
+    """
+    owner = job.get("locked_by")
+    if not owner:
+        # Fail closed. Without an owner there is no fence to apply, and an unfenced write is
+        # exactly the duplicate-publication path this function exists to prevent.
+        log.error("job %s: refusing an unfenced terminal write (no lease owner)", job.get("id"))
+        return []
+    match = {"id": f"eq.{job['id']}", "status": "eq.publishing", "locked_by": f"eq.{owner}"}
+    return db.update("ac_publishing_jobs", match, values)
 
 
 def _attempt_start(job_id: str, attempt_no: int) -> str | None:
@@ -93,22 +136,26 @@ def _fail(job: dict, code: str | None, message: str | None, attempt_id: str | No
     kind = classify(code)
     attempt_no = int(job.get("attempt_count") or 1)
     max_attempts = int(job.get("max_attempts") or 3)
-    if kind == "retryable" and attempt_no < max_attempts:
-        status = "queued"
-    else:
-        status = "failed"
-    db.update(
-        "ac_publishing_jobs",
-        {"id": f"eq.{job['id']}"},
-        {
-            "status": status,
-            "locked_by": None,
-            "lease_expires_at": None,
-            "external_container_id": container,
-            "last_error_code": code,
-            "last_error_message": (message or "")[:800],
-        },
-    )
+    delay = _retry_delay_seconds(attempt_no, code)
+    retry = delay is not None and attempt_no < max_attempts
+    status = "queued" if retry else "failed"
+    if not retry:
+        delay = None
+    updated = _fenced_update(job, {
+        "status": status,
+        "locked_by": None,
+        "lease_expires_at": None,
+        "external_container_id": container,
+        "last_error_code": code,
+        "last_error_message": (message or "")[:800],
+        # Without this the retry is claimable on the very next tick and the attempt budget is
+        # spent in seconds against a provider that is rate-limiting or restarting.
+        "next_attempt_at": (
+            (datetime.now(timezone.utc) + timedelta(seconds=delay)).isoformat() if delay else None
+        ),
+    })
+    if not updated:
+        log.warning("job %s: lease lost before the failure could be recorded (%s)", job["id"], code)
     _attempt_end(attempt_id, "retryable" if status == "queued" else "failed",
                  error_code=code, error_message=message)
     db.insert("ac_notifications", {
@@ -128,8 +175,9 @@ def _fail(job: dict, code: str | None, message: str | None, attempt_id: str | No
 def publish_one(job: dict) -> dict:
     # duplicate guard: a job that already has an external id is never sent again
     if job.get("external_post_id"):
-        db.update("ac_publishing_jobs", {"id": f"eq.{job['id']}"},
-                  {"status": "published", "locked_by": None, "lease_expires_at": None})
+        # Local duplicate guard, second line of defence behind the lease fence. `claim()` already
+        # stamped locked_by, so this write is fenced like any other terminal transition.
+        _fenced_update(job, {"status": "published", "locked_by": None, "lease_expires_at": None})
         return {"skipped": "already published"}
 
     attempt_id = _attempt_start(job["id"], int(job.get("attempt_count") or 1))
@@ -196,7 +244,7 @@ def publish_one(job: dict) -> dict:
     result = adapter.publish(ctx)
 
     if result.ok and result.pending and not result.external_post_id:
-        db.update("ac_publishing_jobs", {"id": f"eq.{job['id']}"}, {
+        _fenced_update(job, {
             "status": "publishing",
             "external_container_id": result.container_id,
             "lease_expires_at": (datetime.now(timezone.utc) + timedelta(seconds=LEASE_SECONDS)).isoformat(),
@@ -208,7 +256,7 @@ def publish_one(job: dict) -> dict:
         _fail(job, result.error_code, result.error_message, attempt_id, result.container_id)
         return {"error": result.error_code}
 
-    db.update("ac_publishing_jobs", {"id": f"eq.{job['id']}"}, {
+    won = _fenced_update(job, {
         "status": "published",
         "external_post_id": result.external_post_id,
         "external_post_url": result.external_post_url,
@@ -216,9 +264,27 @@ def publish_one(job: dict) -> dict:
         "published_at": _now(),
         "locked_by": None,
         "lease_expires_at": None,
+        "next_attempt_at": None,
         "last_error_code": None,
         "last_error_message": None,
     })
+    if not won:
+        # The upload succeeded at the platform but we no longer own the row. Do not retry and do
+        # not claim success: surface it for a human.
+        log.error("job %s: lease lost after a successful upload (post %s) — parking for review",
+                  job["id"], result.external_post_id)
+        db.update("ac_publishing_jobs", {"id": f"eq.{job['id']}", "status": "eq.publishing"}, {
+            "status": "needs_attention",
+            "locked_by": None,
+            "lease_expires_at": None,
+            "last_error_code": "lease_lost",
+            "last_error_message": (
+                f"Uploaded as {result.external_post_id} but the job had been re-claimed. "
+                "Check the platform before retrying."
+            )[:800],
+        })
+        _attempt_end(attempt_id, "succeeded", post_id=result.external_post_id, note="lease_lost")
+        return {"error": "lease_lost", "post_id": result.external_post_id}
     _attempt_end(attempt_id, "succeeded", post_id=result.external_post_id)
     db.insert("ac_notifications", {
         "user_id": job["user_id"], "type": "publish_success", "kind": "publish_success",
@@ -237,11 +303,48 @@ def publish_one(job: dict) -> dict:
     return {"published": result.external_post_url}
 
 
+def recover_expired_leases(limit: int = 50) -> int:
+    """Park jobs whose lease lapsed mid-publish.
+
+    Ambiguous by nature — the upload may have landed — so they are never requeued. Retrying is
+    what creates duplicates; a human decides.
+    """
+    rows = db.update(
+        "ac_publishing_jobs",
+        {"status": "eq.publishing", "lease_expires_at": f"lt.{_now()}"},
+        {
+            "status": "needs_attention",
+            "locked_by": None,
+            "lease_expires_at": None,
+            "last_error_code": "lease_expired",
+            "last_error_message": (
+                "The worker stopped mid-publish. Check the platform before retrying — "
+                "the post may already be live."
+            ),
+        },
+    )
+    rows = rows or []
+    for row in rows[:limit]:
+        db.insert("ac_notifications", {
+            "user_id": row["user_id"],
+            "type": "publish_failed",
+            "kind": "publish_failed",
+            "severity": "warning",
+            "title": "Publishing needs your attention",
+            "body": f"{row['platform']}: the upload was interrupted. Check your channel before retrying.",
+            "dedupe_key": f"job:{row['id']}:lease_expired",
+        })
+    if rows:
+        log.warning("parked %d job(s) with an expired lease", len(rows))
+    return len(rows)
+
+
 def tick() -> dict:
+    recovered = recover_expired_leases()
     released = release_due()
     jobs = claim(CONFIG.max_per_tick)
     results = [{"job_id": j["id"], **publish_one(j)} for j in jobs]
-    return {"released": released, "claimed": len(jobs), "results": results}
+    return {"recovered": recovered, "released": released, "claimed": len(jobs), "results": results}
 
 
 def run_forever() -> None:
@@ -259,7 +362,7 @@ def run_forever() -> None:
     while not _stop.is_set():
         try:
             outcome = tick()
-            if outcome["claimed"] or outcome["released"]:
+            if outcome["claimed"] or outcome["released"] or outcome["recovered"]:
                 log.info("tick: %s", outcome)
         except Exception:  # noqa: BLE001
             log.exception("publisher tick failed")

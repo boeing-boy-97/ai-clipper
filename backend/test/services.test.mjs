@@ -77,3 +77,33 @@ test("a style-only patch produces no column update", () => {
   assert.deepEqual(columns, {});
   assert.deepEqual(styleFields, { crop_bias: 0.8 });
 });
+
+// ── duplicate-publication guards ─────────────────────────────────────────────
+test("retry backoff matches the worker and the publisher", async () => {
+  const { backoffMs } = await import("../dist/services/publisherService.js");
+  // Same table asserted in worker/tests/test_retry_and_fencing.py and
+  // publisher/tests/test_publisher_units.py. Divergence means one process claims a retry early.
+  const expected = [[1, 15], [2, 60], [3, 240], [4, 960], [5, 1800], [9, 1800]];
+  for (const [attempt, seconds] of expected) {
+    assert.equal(backoffMs(attempt), seconds * 1000, `attempt ${attempt}`);
+  }
+});
+
+test("publishing state machine refuses to resurrect a published post", async () => {
+  const { assertTransition } = await import("../dist/services/publishingService.js");
+  // published is terminal: retrying it is the duplicate-prevention rule.
+  assert.throws(() => assertTransition("published", "queued"), /Illegal publishing transition/);
+  assert.throws(() => assertTransition("published", "publishing"), /Illegal publishing transition/);
+  assert.throws(() => assertTransition("cancelled", "queued"), /Illegal publishing transition/);
+  // The legitimate path must still work.
+  assertTransition("pending_approval", "queued");
+  assertTransition("queued", "publishing");
+  assertTransition("publishing", "published");
+});
+
+test("a failed publish may be retried but never from published", async () => {
+  const { assertTransition } = await import("../dist/services/publishingService.js");
+  assertTransition("failed", "queued");
+  assertTransition("needs_attention", "queued");
+  assert.throws(() => assertTransition("published", "failed"), /Illegal publishing transition/);
+});

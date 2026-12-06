@@ -12,6 +12,36 @@ from app.config import CONFIG
 log = logging.getLogger(__name__)
 
 
+def _iso_now() -> str:
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _iso_in_seconds(seconds: int) -> str:
+    from datetime import datetime, timedelta, timezone
+
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
+
+
+def backoff_seconds(attempt: int) -> int:
+    """15s, 60s, 4m, 16m … capped at 30 minutes.
+
+    Kept numerically identical to `publisher/app/retry.py::backoff_seconds` and to
+    `backend/src/services/publisherService.ts::backoffMs` — three processes must agree on when a
+    retry becomes claimable or one of them will claim it early.
+    """
+    return min(1800, 15 * (4 ** max(0, attempt - 1)))
+
+
+def humanise(seconds: int) -> str:
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    return f"{seconds // 3600}h"
+
+
 class Repository:
     def __init__(self) -> None:
         self.base = f"{CONFIG.supabase_url}/rest/v1"
@@ -49,7 +79,13 @@ class Repository:
         """Optimistic claim: only the worker whose PATCH matches status=queued wins."""
         rows = self.select(
             "ac_jobs",
-            {"status": "in.(queued,retrying)", "order": "priority.asc,created_at.asc", "limit": "5"},
+            {
+                "status": "in.(queued,retrying)",
+                # A retryable failure waits out its backoff before it is claimable again.
+                "or": f"(next_attempt_at.is.null,next_attempt_at.lte.{_iso_now()})",
+                "order": "priority.asc,created_at.asc",
+                "limit": "5",
+            },
         )
         for row in rows:
             updated = self.update(
@@ -61,6 +97,7 @@ class Repository:
                     "locked_by": worker_id,
                     "started_at": row.get("started_at") or "now()",
                     "heartbeat_at": "now()",
+                    "next_attempt_at": None,
                     "stage": "validating",
                     "progress": 2,
                     "message": "Starting",
@@ -89,10 +126,14 @@ class Repository:
             "transient_network", "provider_timeout", "ai_invalid_response", "storage_error", "ffmpeg_error",
         }
         if retryable and attempts < max_attempts:
+            delay = backoff_seconds(attempts)
             self.update("ac_jobs", {"id": f"eq.{job['id']}"}, {
                 "status": "retrying", "stage": job.get("stage", "unknown"), "error_code": code,
                 "error_message": message[:900], "locked_by": None,
-                "message": f"Retrying after error ({attempts}/{max_attempts})",
+                # Marking `retrying` alone makes the row claimable on the very next poll, which
+                # burns the whole attempt budget in seconds against a provider that is down.
+                "next_attempt_at": _iso_in_seconds(delay),
+                "message": f"Retrying in {humanise(delay)} after error ({attempts}/{max_attempts})",
             })
             return "retrying"
         self.update("ac_jobs", {"id": f"eq.{job['id']}"}, {
