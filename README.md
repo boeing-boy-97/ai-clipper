@@ -137,6 +137,13 @@ isolation 36 — plus the two credential-gated harnesses described above.
 
 ## Quick start
 
+### Free local processing (no AI API keys)
+
+The worker can transcribe with local Whisper and select clips with its built-in
+heuristic scorer, so processing has no per-minute AI cost. See
+[Free local processing](docs/FREE_LOCAL_SETUP.md) for the environment values and
+Windows-friendly run instructions.
+
 ### Demo mode (no keys, ~2 minutes)
 
 ```bash

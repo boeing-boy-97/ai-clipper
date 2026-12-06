@@ -21,6 +21,11 @@ def _window_block(segments: list[dict], start: float, end: float, context: float
 
 def detect_moments(*, segments: list[dict], duration: float, settings: dict,
                    on_progress=None) -> list[dict]:
+    # The local/free workflow intentionally has no remote generative call.  The
+    # orchestrator receives an empty result and uses its deterministic scorer.
+    if CONFIG.analyze_provider == "heuristic":
+        log.info("using built-in heuristic moment scorer")
+        return []
     window = CONFIG.ai_section_seconds
     min_d = float(settings.get("min_duration", 30))
     max_d = float(settings.get("max_duration", 60))

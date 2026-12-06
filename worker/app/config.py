@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -44,9 +45,14 @@ class Config:
     worker_id: str = os.getenv("WORKER_ID", f"worker-{os.getpid()}")
 
     # AI providers
+    # `local` uses faster-whisper on this machine. It is deliberately opt-in:
+    # model downloads and inference use local disk/CPU (or GPU), never a paid API.
     transcriber: str = os.getenv("TRANSCRIBE_PROVIDER", "groq")
     groq_api_key: str = os.getenv("GROQ_API_KEY", "")
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
+    local_whisper_model: str = os.getenv("LOCAL_WHISPER_MODEL", "small")
+    local_whisper_device: str = os.getenv("LOCAL_WHISPER_DEVICE", "cpu")
+    local_whisper_compute_type: str = os.getenv("LOCAL_WHISPER_COMPUTE_TYPE", "int8")
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
     analyze_provider: str = os.getenv("ANALYZE_PROVIDER", "gemini")
     gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
@@ -60,7 +66,14 @@ class Config:
 
     youtube_download_enabled: bool = _bool("YOUTUBE_DOWNLOAD_ENABLED", True)
     youtube_max_height: int = int(os.getenv("YOUTUBE_MAX_HEIGHT", "1080"))
-    temp_root: Path = field(default_factory=lambda: Path(os.getenv("TEMP_STORAGE_PATH", "/tmp/ai-clipper")))
+    # tempfile.gettempdir() maps to /tmp in Linux containers and a writable
+    # Temp directory on Windows.  A hard-coded /tmp becomes an unwritable
+    # \\tmp path on Windows before the worker can even start.
+    temp_root: Path = field(
+        default_factory=lambda: Path(
+            os.getenv("TEMP_STORAGE_PATH", str(Path(tempfile.gettempdir()) / "ai-clipper"))
+        )
+    )
 
     transcription_chunk_seconds: int = int(os.getenv("TRANSCRIPTION_CHUNK_SECONDS", "600"))
     ai_section_seconds: int = int(os.getenv("AI_SECTION_SECONDS", "420"))
@@ -77,6 +90,8 @@ def validate() -> list[str]:
         problems.append("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are required")
     if CONFIG.storage_driver == "r2" and not (CONFIG.r2_endpoint and CONFIG.r2_access_key_id):
         problems.append("STORAGE_DRIVER=r2 requires R2_ENDPOINT + R2_ACCESS_KEY_ID + R2_SECRET_ACCESS_KEY")
+    if CONFIG.transcriber not in {"groq", "openai", "local"}:
+        problems.append("TRANSCRIBE_PROVIDER must be groq, openai, or local")
     if CONFIG.transcriber == "groq" and not CONFIG.groq_api_key and not CONFIG.openai_api_key:
         problems.append("No transcription key: set GROQ_API_KEY (cheap/fast) or OPENAI_API_KEY")
     if CONFIG.transcriber == "openai" and not CONFIG.openai_api_key:

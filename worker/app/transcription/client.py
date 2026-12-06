@@ -1,4 +1,4 @@
-"""Speech-to-text clients: Groq (whisper-large-v3-turbo) or OpenAI (gpt-transcribe)."""
+"""Speech-to-text clients: cloud APIs or free, on-device faster-whisper."""
 from __future__ import annotations
 
 import logging
@@ -25,13 +25,60 @@ OPENAI_URL = "https://api.openai.com/v1/audio/transcriptions"
 class TranscriptionClient:
     def __init__(self) -> None:
         self.provider = CONFIG.transcriber
-        if self.provider == "groq" and CONFIG.groq_api_key:
+        self.local_model = None
+        if self.provider == "local":
+            self.model = CONFIG.local_whisper_model
+            self.url = self.key = ""
+        elif self.provider == "groq" and CONFIG.groq_api_key:
             self.url, self.key, self.model = GROQ_URL, CONFIG.groq_api_key, "whisper-large-v3-turbo"
         elif CONFIG.openai_api_key:
             self.provider = "openai"
             self.url, self.key, self.model = OPENAI_URL, CONFIG.openai_api_key, "gpt-transcribe"
         else:
             raise TranscriptionError("No transcription API key configured (GROQ_API_KEY or OPENAI_API_KEY)", retryable=False)
+
+    def _local_transcribe(self, audio: Path, language: str | None) -> dict:
+        """Run Whisper locally, importing the optional dependency only when selected."""
+        try:
+            from faster_whisper import WhisperModel
+        except ImportError as exc:
+            raise TranscriptionError(
+                "Local transcription needs faster-whisper. Run: pip install -r requirements.txt",
+                retryable=False,
+            ) from exc
+
+        if self.local_model is None:
+            try:
+                self.local_model = WhisperModel(
+                    self.model,
+                    device=CONFIG.local_whisper_device,
+                    compute_type=CONFIG.local_whisper_compute_type,
+                )
+            except Exception as exc:  # model download/device initialisation errors are not transient API failures
+                raise TranscriptionError(f"Could not start local Whisper: {exc}", retryable=False) from exc
+
+        try:
+            segments, info = self.local_model.transcribe(
+                str(audio), language=language, vad_filter=True, word_timestamps=True,
+            )
+            out_segments, words = [], []
+            for segment in segments:
+                text = segment.text.strip()
+                if not text:
+                    continue
+                out_segments.append({"start": float(segment.start), "end": float(segment.end), "text": text})
+                for word in segment.words or []:
+                    words.append({"word": word.word, "start": float(word.start), "end": float(word.end)})
+        except Exception as exc:
+            raise TranscriptionError(f"Local Whisper failed: {exc}", retryable=False) from exc
+
+        return {
+            "text": " ".join(s["text"] for s in out_segments),
+            "language": getattr(info, "language", None) or language or "en",
+            "segments": out_segments,
+            "words": words,
+            "model": self.model,
+        }
 
     @retry(
         stop=stop_after_attempt(4),
@@ -41,6 +88,8 @@ class TranscriptionClient:
     )
     def transcribe(self, audio: Path, language: str | None = None) -> dict:
         """Returns {text, language, segments:[{start,end,text}], words:[...]} with chunk-relative times."""
+        if self.provider == "local":
+            return self._local_transcribe(audio, language)
         if audio.stat().st_size > 24 * 1024 * 1024:
             raise TranscriptionError("Audio chunk exceeds 25 MB; reduce TRANSCRIPTION_CHUNK_SECONDS", retryable=False)
 
