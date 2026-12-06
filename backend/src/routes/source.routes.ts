@@ -68,7 +68,8 @@ sourceRoutes.post("/youtube", rateLimit({ windowMs: 60_000, max: 20 }), async (r
   try {
     if (!env.youtubeDownloadEnabled) throw conflict("YouTube import is disabled on this deployment");
     const body = youtubeSourceSchema.extend({
-      rights_confirmed: z.literal(true, { errorMap: () => ({ message: "You must confirm you have rights to this video" }) }),
+      // zod 4 renamed the second argument's `errorMap` to `error`.
+      rights_confirmed: z.literal(true, { error: "You must confirm you have rights to this video" }),
       settings: settingsPatchSchema.optional(),
       auto_start: z.boolean().default(true),
     }).parse(req.body);

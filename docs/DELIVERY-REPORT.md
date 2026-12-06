@@ -18,12 +18,14 @@ Verification commands and their current results:
 | Suite | Result |
 |---|---|
 | `bash scripts/smoke-test.sh` | **57 passed, 0 failed** (live Supabase + local API) |
+| `bash scripts/smoke-test-tenant-isolation.sh` | **36 passed, 0 failed** (two tenants, 24 cross-tenant attempts) |
 | `bash scripts/smoke-test-integrations.sh` | **29 passed, 0 failed** |
-| `worker: python3 -m pytest tests` | **36 passed** |
-| `publisher: python3 -m pytest tests` | **11 passed** |
-| `backend: npm test` (node:test) | **6 passed** |
+| `worker: python3 -m pytest tests` | **43 passed** |
+| `publisher: python3 -m pytest tests` | **15 passed** |
+| `backend: npm test` (node:test) | **13 passed** (12 + 1 that needs `WORKER_TOKEN`) |
 | `tsc --noEmit` (backend, frontend) | clean |
 | Browser pass over 13 authenticated routes (+3 public) | **0 failing requests**, 0 console errors |
+| `npm audit --omit=dev` (backend, frontend) | **0 vulnerabilities** |
 
 ---
 
@@ -111,6 +113,15 @@ Customers (role, plan, quotas, suspend/restore), jobs (with lease owner + stale-
 requeue), publishing queue, measured system health, and the audit log. Suspension is enforced
 in `authenticate` with immediate cache invalidation. Smoke-tested that a normal user gets `403`
 on every `/admin/*` route; the owner view was rendered in a real browser against real data.
+
+### 14a. Production hardening pass — IMPLEMENTED AND TESTED
+See [`REPOSITORY_AUDIT.md`](REPOSITORY_AUDIT.md) and [`IMPROVEMENT_PLAN.md`](IMPROVEMENT_PLAN.md).
+Duplicate publishing is now prevented by a lease fence rather than by a local `external_post_id`
+check alone (proved with a concurrency harness: an unfenced terminal write let two writers commit
+`published`; the fenced write admits exactly one). Retry backoff is enforced in all three runtimes
+instead of being dead code, one active job per project is a database constraint, automation
+schedules are actually enforced, the auto-publish hand-off exists, six RLS gaps are closed, and a
+36-check cross-tenant suite guards the whole surface.
 
 ### 14b. Automations (reusable workflows) — IMPLEMENTED AND TESTED
 `ac_automation_workflows` and `ac_workflow_runs` existed in the schema with **zero code**
