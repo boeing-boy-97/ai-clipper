@@ -1,9 +1,7 @@
 .landing { max-width: 1140px; margin: 0 auto; padding: var(--s-5) var(--s-5) var(--s-12); }
 
 .landing__nav { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); padding-bottom: var(--s-6); }
-.landing__brand { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
-.landing__mark { color: var(--primary); margin-right: 6px; }
-.landing__brand-ai { color: var(--primary); }
+.landing__brand { display: inline-flex; align-items: center; color: var(--text); }
 .landing__nav-links { display: flex; align-items: center; gap: var(--s-4); }
 .landing__nav-links > a:not(.btn) { font-size: var(--fs-sm); color: var(--text-secondary); }
 .landing__nav-links > a:not(.btn):hover { color: var(--text); text-decoration: none; }

@@ -1,0 +1,38 @@
+/* ClipForge AI brand lockup */
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  text-decoration: none;
+  line-height: 1;
+  white-space: nowrap;
+}
+.brand:hover {
+  text-decoration: none;
+}
+.brand__mark {
+  display: block;
+  flex: none;
+  border-radius: 9px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.18);
+}
+.brand__word {
+  font-weight: 700;
+}
+.brand__ai {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+/* on dark surfaces the word should read white */
+.brand--inverse,
+.brand--inverse .brand__word {
+  color: #ffffff;
+}
+.brand--inverse .brand__ai {
+  color: #9fc4e6;
+}

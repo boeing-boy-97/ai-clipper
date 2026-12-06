@@ -4,6 +4,7 @@ import { Button } from "../../components/forms/Button";
 import { Field } from "../../components/forms/Field";
 import { InlineError } from "../../components/feedback/States";
 import { SkipLink } from "../../components/feedback/SkipLink";
+import { Logo } from "../../components/brand/Logo";
 import "./Auth.css";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -79,7 +80,7 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
       <SkipLink />
       <aside className="auth__aside">
         <Link to="/" className="auth__brand">
-          <span className="auth__mark" aria-hidden>◆</span> ClipForge<span className="auth__brand-ai">AI</span>
+          <Logo size={30} />
         </Link>
         <div className="auth__pitch">
           <h2>Turn long videos into a month of short-form content.</h2>

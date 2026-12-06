@@ -1,3 +1,4 @@
+import { LogoMark } from "../../components/brand/Logo";
 import "./ConfigError.css";
 
 /**
@@ -12,7 +13,9 @@ export default function ConfigError() {
   return (
     <div className="config-error">
       <div className="config-error__card">
-        <div className="config-error__mark" aria-hidden>◆</div>
+        <div className="config-error__mark">
+          <LogoMark size={44} />
+        </div>
         <h1 className="config-error__title">ClipForge is not configured</h1>
         <p className="config-error__body">
           This deployment was built without its backend settings, so there is nothing to connect to.

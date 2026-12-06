@@ -15,10 +15,8 @@
   padding: var(--s-6);
 }
 .config-error__mark {
-  width: 40px; height: 40px; border-radius: var(--r-md);
   display: grid; place-items: center;
-  background: var(--primary-soft); color: var(--primary);
-  font-size: 20px; margin-bottom: var(--s-4);
+  margin-bottom: var(--s-4);
 }
 .config-error__title { margin: 0 0 var(--s-3); font-size: var(--fs-xl); color: var(--text); }
 .config-error__body { margin: 0 0 var(--s-5); color: var(--text-secondary); line-height: 1.6; }
