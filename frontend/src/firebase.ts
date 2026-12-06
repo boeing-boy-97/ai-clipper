@@ -8,7 +8,11 @@ import {
   setDoc,
   updateDoc,
 } from "firebase/firestore";
-import firebaseConfig from "../../firebase-applet-config.json";
+// The config lives inside the frontend project so the Vercel build (Root
+// Directory: frontend) is self-contained — importing from the repo root
+// would fail with TS2307 because files outside the project are not part of
+// the build context.
+import firebaseConfig from "../firebase-applet-config.json";
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
