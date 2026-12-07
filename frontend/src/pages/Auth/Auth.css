@@ -5,8 +5,9 @@
   position: relative;
   background: var(--brand-grad);
   background-image:
-    radial-gradient(60% 50% at 18% 12%, rgba(255, 255, 255, 0.22), transparent 70%),
-    radial-gradient(55% 45% at 86% 88%, rgba(255, 255, 255, 0.16), transparent 70%);
+    radial-gradient(58% 50% at 16% 14%, rgba(255, 255, 255, 0.26), transparent 70%),
+    radial-gradient(45% 40% at 88% 92%, rgba(255, 255, 255, 0.20), transparent 70%),
+    radial-gradient(50% 45% at 80% 18%, rgba(255, 255, 255, 0.15), transparent 70%);
   color: #fff;
   border-right: 1px solid var(--border);
   padding: var(--s-8) var(--s-8) var(--s-6);

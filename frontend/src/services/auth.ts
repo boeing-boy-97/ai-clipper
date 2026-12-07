@@ -53,6 +53,12 @@ function formatAuthError(error: unknown): Error {
         return new Error(
           "Email/Password sign-in is not enabled in Firebase Authentication yet. Enable it in Firebase Console (Authentication → Sign-in method) or use Continue with Google.",
         );
+      case "auth/internal-error":
+        return new Error(
+          "Sign-in is unavailable on this app's Firebase project. Enable Email/Password and Google under Firebase Console → Build → Authentication → Sign-in method, then retry.",
+        );
+      case "auth/invalid-api-key":
+        return new Error("The app's Firebase API key is invalid. Check the Firebase web configuration in the Vercel environment variables.");
       default:
         return new Error(error.message);
     }

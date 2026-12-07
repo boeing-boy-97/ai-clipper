@@ -27,7 +27,7 @@
 }
 .project-card__media {
   aspect-ratio: 16 / 9;
-  background: linear-gradient(135deg, #eef0fc 0%, #f3eefe 100%);
+  background: var(--brand-grad-soft);
   display: grid;
   place-items: center;
   border-bottom: 1px solid var(--border);

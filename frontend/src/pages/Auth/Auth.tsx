@@ -23,6 +23,9 @@ function friendlyAuthError(e: unknown, fallback: string): string {
     "auth/network-request-failed": "Network problem — check your connection and try again.",
     "auth/weak-password": "Use at least 8 characters.",
     "auth/operation-not-allowed": "Email/password sign-in is disabled on this project's Firebase settings.",
+    "auth/internal-error": "Sign-in is unavailable on this app's Firebase project. Enable Email/Password and Google under Firebase Console → Build → Authentication → Sign-in method, then retry.",
+    "auth/invalid-api-key": "The app's Firebase API key is invalid. Check the Firebase web configuration in the Vercel environment variables.",
+    "auth/project-not-found": "The Firebase project in the app's configuration could not be found. Verify the Firebase project settings in Vercel.",
   };
   return map[code] ?? (e instanceof Error ? e.message : fallback);
 }
