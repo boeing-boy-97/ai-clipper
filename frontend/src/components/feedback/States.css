@@ -4,9 +4,20 @@
   border-radius: var(--r-lg);
   padding: var(--s-10) var(--s-6);
   text-align: center;
+  box-shadow: var(--shadow-xs);
 }
 .state--error { border-color: #f2c9c5; background: #fffbfb; }
-.state__icon { font-size: 22px; color: var(--text-muted); margin-bottom: var(--s-3); }
+.state__icon {
+  width: 52px; height: 52px;
+  margin: 0 auto var(--s-3);
+  border-radius: 14px;
+  display: grid; place-items: center;
+  font-size: 24px;
+  color: var(--primary);
+  background: var(--brand-grad-soft);
+  border: 1px solid var(--primary-border);
+}
+.state--error .state__icon { color: var(--danger); background: var(--danger-soft); border-color: #f2c9c5; }
 .state__title { font-size: var(--fs-md); font-weight: 600; }
 .state__desc { margin-top: var(--s-2); color: var(--text-secondary); font-size: var(--fs-sm); max-width: 46ch; margin-left: auto; margin-right: auto; }
 .state__action { margin-top: var(--s-4); }

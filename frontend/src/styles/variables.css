@@ -1,52 +1,62 @@
 /* ============================================================
-   Design tokens — Professional Creator Studio
-   Light, neutral surfaces; charcoal type; one restrained blue.
+   Design tokens — Premium Creator Studio
+   Light, airy surfaces; charcoal type; a vivid indigo→violet brand
+   with a soft gradient accent. Professional, modern, never noisy.
    ============================================================ */
 :root {
   /* surfaces */
   --bg: #ffffff;
-  --bg-page: #f4f6f9;
-  --bg-subtle: #f5f6f8;
+  --bg-page: #f5f6fb;
+  --bg-subtle: #f6f7fb;
   --surface: #ffffff;
-  --surface-sunken: #f5f6f8;
-  --surface-hover: #f1f3f6;
+  --surface-sunken: #f5f6fa;
+  --surface-hover: #f2f3f9;
 
   /* borders */
-  --border: #e3e6eb;
-  --border-strong: #d3d7de;
-  --border-focus: #315e91;
+  --border: #e6e8f0;
+  --border-strong: #d4d7e3;
+  --border-focus: #4f46e5;
 
   /* text */
-  --text: #20242b;
-  --text-secondary: #4a5260;
-  --text-muted: #68717d;
+  --text: #1c2030;
+  --text-secondary: #4b5163;
+  --text-muted: #6b7283;
   --text-inverse: #ffffff;
 
   /* brand + semantic */
-  --primary: #315e91;
-  --primary-hover: #264d78;
-  --primary-active: #1e3d60;
-  --primary-soft: #eef2f7;
-  --primary-border: #ccd7e4;
+  --primary: #4f46e5;
+  --primary-hover: #4338ca;
+  --primary-active: #3730a3;
+  --primary-soft: #eef0fc;
+  --primary-border: #d7d9f6;
+  --brand-2: #7c3aed; /* violet — gradient partner */
+  --brand-3: #2563eb; /* blue  — gradient partner */
 
-  --success: #238568;
-  --success-soft: #eaf5f1;
+  /* gradient presets */
+  --brand-grad: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+  --brand-grad-cool: linear-gradient(135deg, #4f46e5 0%, #2563eb 100%);
+  --brand-grad-soft: linear-gradient(135deg, #eef0fc 0%, #f3eefe 100%);
+
+  --success: #1f9d6b;
+  --success-soft: #e8f6ef;
   --warning: #b7791f;
   --warning-soft: #fbf4e6;
-  --danger: #c24141;
-  --danger-soft: #fbeeee;
+  --danger: #d24545;
+  --danger-soft: #fdecec;
 
-  /* elevation — deliberately subtle */
-  --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
-  --shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.08), 0 1px 2px rgba(16, 24, 40, 0.04);
-  --shadow-md: 0 4px 12px rgba(16, 24, 40, 0.08);
-  --shadow-lg: 0 12px 32px rgba(16, 24, 40, 0.12);
+  /* elevation — soft, layered, premium */
+  --shadow-xs: 0 1px 2px rgba(20, 24, 50, 0.06);
+  --shadow-sm: 0 1px 3px rgba(20, 24, 50, 0.08), 0 1px 2px rgba(20, 24, 50, 0.04);
+  --shadow-md: 0 6px 18px rgba(20, 24, 50, 0.09), 0 2px 6px rgba(20, 24, 50, 0.05);
+  --shadow-lg: 0 18px 44px rgba(20, 24, 50, 0.16), 0 6px 14px rgba(20, 24, 50, 0.08);
+  --shadow-brand: 0 10px 26px rgba(79, 70, 229, 0.32);
+  --shadow-brand-sm: 0 4px 14px rgba(79, 70, 229, 0.26);
 
   /* radii */
-  --r-sm: 6px;
-  --r-md: 8px;
-  --r-lg: 12px;
-  --r-xl: 16px;
+  --r-sm: 8px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-xl: 18px;
   --r-pill: 999px;
 
   /* spacing scale (4px base) */
@@ -75,14 +85,15 @@
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 
   /* layout */
-  --sidebar-w: 248px;
-  --sidebar-bg: #f8f9fb;
-  --topbar-h: 60px;
+  --sidebar-w: 252px;
+  --sidebar-bg: #fafbff;
+  --topbar-h: 62px;
   --content-max: 1320px;
 
   /* motion — minimal, only for feedback */
-  --t-fast: 120ms ease;
-  --t-base: 180ms ease;
+  --t-fast: 140ms ease;
+  --t-base: 200ms ease;
+  --t-slow: 320ms cubic-bezier(0.22, 1, 0.36, 1);
 
   /* dark editing workspace (only used by the video editor) */
   --editor-bg: #171a1f;
@@ -91,5 +102,5 @@
   --editor-border: #343a43;
   --editor-text: #e9ebee;
   --editor-text-muted: #9aa1ac;
-  --editor-accent: #6f9cc9;
+  --editor-accent: #8aa6e0;
 }

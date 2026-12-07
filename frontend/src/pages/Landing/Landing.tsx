@@ -79,7 +79,7 @@ export default function Landing() {
           <span className="landing__eyebrow">Content repurposing platform</span>
           <h1 className="landing__h1">
             One long video in.<br />
-            A month of short-form out.
+            <em>A month of short-form out.</em>
           </h1>
           <p className="landing__lede">
             ClipForge AI is the production layer between your recordings and your channels:

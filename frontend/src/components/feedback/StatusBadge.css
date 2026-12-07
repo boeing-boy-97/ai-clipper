@@ -14,7 +14,12 @@
 .badge__dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 
 .badge--neutral { background: var(--bg-subtle); border-color: var(--border); color: var(--text-secondary); }
-.badge--info { background: var(--primary-soft); border-color: var(--primary-border); color: var(--primary); }
+.badge--info {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+  color: var(--primary);
+}
+.badge--info .badge__dot { background: var(--brand-grad); }
 /* Badge text uses darker shades than the global semantic tokens so the small
    12px label meets WCAG AA (4.5:1) against its soft background. */
 .badge--success { background: var(--success-soft); border-color: #c2e7d7; color: #156b50; }
