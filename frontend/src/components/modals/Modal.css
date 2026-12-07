@@ -2,7 +2,7 @@
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(16, 24, 40, 0.45);
+  background: rgba(36, 35, 33, 0.45);
   backdrop-filter: blur(1px);
   display: flex;
   align-items: flex-start;

@@ -3,7 +3,7 @@
   width: 100%;
   /* vertical previews are capped so a card never becomes taller than the fold */
   max-height: 360px;
-  background: #10141a;
+  background: #1c1b19;
   border-radius: var(--r-md);
   overflow: hidden;
   display: grid;
@@ -15,7 +15,7 @@
   display: grid;
   gap: 6px;
   place-items: center;
-  color: #8b95a5;
+  color: #a9a399;
   font-size: var(--fs-xs);
 }
 .clip-thumb__icon { font-size: 20px; }
@@ -25,8 +25,8 @@
 .clip-thumb__overlay {
   position: absolute;
   inset: auto 8px 8px 8px;
-  background: rgba(15, 18, 23, 0.78);
-  color: #dfe5ee;
+  background: rgba(36, 35, 33, 0.78);
+  color: #e3dccf;
   font-size: 11px;
   font-weight: 600;
   text-transform: capitalize;
@@ -37,8 +37,8 @@
 .clip-thumb__ratio {
   position: absolute;
   top: 8px; right: 8px;
-  background: rgba(15, 18, 23, 0.72);
-  color: #dfe5ee;
+  background: rgba(36, 35, 33, 0.72);
+  color: #e3dccf;
   font-size: 10.5px;
   padding: 2px 7px;
   border-radius: var(--r-pill);

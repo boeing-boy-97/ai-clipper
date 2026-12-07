@@ -37,7 +37,7 @@
 .project-card__media::after {
   content: "";
   position: absolute; inset: 0;
-  background: radial-gradient(60% 60% at 80% 20%, rgba(79, 70, 229, 0.1), transparent 70%);
+  background: radial-gradient(60% 60% at 80% 20%, rgba(169, 75, 56, 0.10), transparent 70%);
 }
 .project-card__media img { width: 100%; height: 100%; object-fit: cover; position: relative; }
 .project-card__media-empty { color: var(--text-muted); font-size: 22px; position: relative; }

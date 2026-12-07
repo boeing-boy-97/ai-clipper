@@ -31,7 +31,7 @@
 .field--error .select:focus,
 .field--error .textarea:focus {
   border-color: var(--danger);
-  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.14);
+  box-shadow: 0 0 0 3px rgba(181, 71, 71, 0.16);
 }
 
 .checkbox-row {

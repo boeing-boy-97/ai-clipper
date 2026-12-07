@@ -2,11 +2,11 @@
  * ClipForge AI brand identity.
  *
  * A scalable vector "clip + play" mark: a rounded-square badge in the brand
- * blue holding a white play triangle clamped by a vertical clip bar. It reads
- * as "video playback being clipped" — the product's whole purpose — and stays
- * crisp at every size because it is pure SVG (no raster, no dependency).
+ * terracotta holding a white play triangle clamped by a vertical clip bar. It
+ * reads as "video playback being clipped" — the product's whole purpose — and
+ * stays crisp at every size because it is pure SVG (no raster, no dependency).
  *
- * `Logo` renders the mark + wordmark ("ClipForge" in ink, "AI" in the brand
+ * `Logo` renders the mark + wordmark ("ClipForge" in ink, "AI" in the amber
  * accent). `LogoMark` renders just the badge for tight spaces (favicon,
  * avatar, small inline use).
  */
@@ -26,9 +26,9 @@ export function LogoMark({ size = 32, className }: { size?: number; className?: 
     >
       <defs>
         <linearGradient id="cf-mark-bg" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#4f46e5" />
-          <stop offset="0.5" stopColor="#7c3aed" />
-          <stop offset="1" stopColor="#db2777" />
+          <stop stopColor="#a94b38" />
+          <stop offset="0.5" stopColor="#b85940" />
+          <stop offset="1" stopColor="#d6a24a" />
         </linearGradient>
       </defs>
       <rect width="32" height="32" rx="9" fill="url(#cf-mark-bg)" />

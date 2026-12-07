@@ -1,89 +1,95 @@
 /* ============================================================
-   Design tokens — Creator Studio (refined)
-   Cool indigo → violet → fuchsia brand with a purposeful warm
-   amber accent for AI highlights. Complementary contrast, layered
-   neutrals, soft brand-tinted elevation. Professional, modern, never noisy.
+   ClipForge AI — Design tokens
+   Warm, premium, elegant SaaS identity: warm ivory canvas,
+   charcoal ink, terracotta brand, sage-green secondary, muted
+   amber highlights. No navy, no blue, no violet, no purple.
+   Terracotta leads; sage signals state; amber highlights sparingly.
+   All semantic text tokens meet WCAG 2.2 AA contrast on their
+   soft backgrounds.
    ============================================================ */
 :root {
-  /* surfaces */
-  --bg: #ffffff;
-  --bg-page: #f4f5fb;
-  --bg-subtle: #f5f6fb;
-  --surface: #ffffff;
-  --surface-sunken: #f5f6fa;
-  --surface-hover: #f3f4fa;
+  /* ── surfaces — warm ivory ── */
+  --bg: #f8f5ef;              /* primary background */
+  --bg-page: #f8f5ef;
+  --bg-subtle: #f0ebe3;       /* subtle background */
+  --surface: #fffdfc;         /* secondary background / cards */
+  --surface-sunken: #f0ebe3;
+  --surface-hover: #f1ece4;   /* hover on warm white */
+  --input-bg: #ffffff;        /* input background */
 
-  /* borders */
-  --border: #e7e9f2;
-  --border-strong: #d6d9e6;
-  --border-focus: #4f46e5;
+  /* ── borders — warm gray ── */
+  --border: #e8e1d8;
+  --border-strong: #d9cfc2;
+  --border-focus: #a94b38;
+  --border-hover: #c9bfaf;
 
-  /* text */
-  --text: #1a1d2b;
-  --text-secondary: #4a4f63;
-  --text-muted: #6c7184;
-  --text-inverse: #ffffff;
+  /* ── text — charcoal ── */
+  --text: #242321;            /* primary text */
+  --text-secondary: #716d66;  /* secondary text */
+  --text-muted: #9b958c;      /* muted text */
+  --text-inverse: #f8f5ef;    /* text on dark/brand surfaces */
 
-  /* brand + semantic */
-  --primary: #4f46e5;
-  --primary-hover: #4338ca;
-  --primary-active: #3730a3;
-  --primary-soft: #eef0fe;
-  --primary-border: #d7dafa;
-  --brand-2: #7c3aed;  /* violet   — gradient partner */
-  --brand-3: #db2777;  /* fuchsia  — gradient partner (vivid, modern) */
+  /* ── brand — terracotta (main brand color) ── */
+  --primary: #a94b38;         /* primary brand */
+  --primary-hover: #893b2d;   /* primary hover */
+  --primary-active: #722e22;
+  --primary-soft: #f5e8e2;    /* tinted surface for active/selected states */
+  --primary-border: #e8c9bc;
 
-  /* warm accent — complementary to the cool brand; used sparingly for
-     AI/highlight accents so the cool base stays calm and the accent pops. */
-  --accent: #f59e0b;
-  --accent-hover: #d97706;
-  --accent-soft: #fdf3e1;
-  --accent-border: #f6dcb2;
+  /* ── secondary — sage green (secondary actions + indicators) ── */
+  --secondary: #71856a;       /* secondary accent */
+  --secondary-hover: #596d53; /* secondary hover */
+  --secondary-soft: #ecf0e9;
+  --secondary-border: #c9d3bf;
 
-  /* gradient presets */
-  --brand-grad: linear-gradient(135deg, #4f46e5 0%, #7c3aed 52%, #db2777 100%);
-  --brand-grad-cool: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
-  --brand-grad-soft: linear-gradient(135deg, #eef0fe 0%, #f6ecfe 50%, #fdeef7 100%);
+  /* ── highlight — muted amber (selective highlights) ── */
+  --accent: #d6a24a;          /* highlight accent */
+  --accent-hover: #be8933;
+  --accent-soft: #f7eed8;
+  --accent-border: #e8d4ae;
 
-  --success: #0e9f6e;
-  --success-soft: #e7f6ef;
-  --warning: #d97706;
-  --warning-soft: #fbf3e4;
-  --danger: #e11d48;
-  --danger-soft: #fdecef;
+  /* ── gradients — warm, terracotta-led. No blue/violet. ── */
+  --brand-grad: linear-gradient(135deg, #a94b38 0%, #b85940 55%, #d6a24a 100%);
+  --brand-grad-soft: linear-gradient(135deg, #f5e8e2 0%, #f7eed8 100%);
 
-  /* semantic ink — AA-contrast text on the soft semantic backgrounds above */
-  --success-ink: #0c7a52;
-  --warning-ink: #9a5208;
-  --danger-ink: #b3261e;
-  --info-ink: #3730a3;
+  /* ── semantic — status ── */
+  --success: #397653;
+  --success-soft: #e8f0eb;
+  --warning: #b77b24;
+  --warning-soft: #f7eedd;
+  --danger: #b54747;
+  --danger-soft: #f7e8e8;
 
-  /* semantic line — borders on soft semantic surfaces */
-  --success-line: #b9e8d4;
-  --warning-line: #f3e2b8;
-  --danger-line: #f5c9c4;
+  /* ── semantic ink — AA-contrast text on the soft semantic backgrounds ── */
+  --success-ink: #2e5c40;
+  --warning-ink: #8a5a15;
+  --danger-ink: #8e3535;
+  --info-ink: #893b2d;
 
-  /* input field refinements (kept as tokens so every control matches) */
-  --input-placeholder: #9aa1b4;
-  --border-hover: #c4c9d8;
+  /* ── semantic line — borders on soft semantic surfaces ── */
+  --success-line: #c2d8cb;
+  --warning-line: #ead9b6;
+  --danger-line: #e6c2c2;
 
-  /* elevation — soft, layered, brand-tinted */
-  --shadow-xs: 0 1px 2px rgba(24, 27, 55, 0.06);
-  --shadow-sm: 0 1px 3px rgba(24, 27, 55, 0.08), 0 1px 2px rgba(24, 27, 55, 0.04);
-  --shadow-md: 0 8px 22px rgba(24, 27, 55, 0.10), 0 2px 6px rgba(24, 27, 55, 0.05);
-  --shadow-lg: 0 20px 48px rgba(24, 27, 55, 0.16), 0 6px 16px rgba(24, 27, 55, 0.08);
-  --shadow-brand: 0 12px 30px rgba(79, 70, 229, 0.34);
-  --shadow-brand-sm: 0 5px 16px rgba(79, 70, 229, 0.28);
-  --shadow-brand-fuchsia: 0 12px 30px rgba(219, 39, 119, 0.30);
+  /* ── input refinements (kept as tokens so every control matches) ── */
+  --input-placeholder: #a8a299;
 
-  /* radii */
+  /* ── elevation — soft natural shadows, warm charcoal ── */
+  --shadow-xs: 0 1px 2px rgba(36, 35, 33, 0.06);
+  --shadow-sm: 0 1px 3px rgba(36, 35, 33, 0.08), 0 1px 2px rgba(36, 35, 33, 0.04);
+  --shadow-md: 0 8px 22px rgba(36, 35, 33, 0.10), 0 2px 6px rgba(36, 35, 33, 0.05);
+  --shadow-lg: 0 20px 48px rgba(36, 35, 33, 0.14), 0 6px 16px rgba(36, 35, 33, 0.08);
+  --shadow-brand: 0 12px 30px rgba(169, 75, 56, 0.30);
+  --shadow-brand-sm: 0 5px 16px rgba(169, 75, 56, 0.24);
+
+  /* ── radii ── */
   --r-sm: 8px;
   --r-md: 10px;
   --r-lg: 14px;
   --r-xl: 18px;
   --r-pill: 999px;
 
-  /* spacing scale (4px base) */
+  /* ── spacing scale (4px base) ── */
   --s-1: 4px;
   --s-2: 8px;
   --s-3: 12px;
@@ -95,7 +101,7 @@
   --s-12: 48px;
   --s-16: 64px;
 
-  /* type scale */
+  /* ── type scale ── */
   --fs-xs: 12px;
   --fs-sm: 13px;
   --fs-base: 14px;
@@ -108,23 +114,29 @@
   --font-sans: "Inter", "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 
-  /* layout */
+  /* ── layout ── */
   --sidebar-w: 252px;
-  --sidebar-bg: #fafbff;
+  --sidebar-bg: #262522;      /* charcoal sidebar */
+  --sidebar-text: #f8f5ef;    /* sidebar text */
+  --sidebar-muted: #a9a399;   /* muted text on charcoal sidebar */
+  --sidebar-hover: #34322e;   /* hover surface on charcoal sidebar */
   --topbar-h: 62px;
   --content-max: 1320px;
 
-  /* motion — minimal, only for feedback */
+  /* ── dark surface ── */
+  --dark-surface: #34322e;
+
+  /* ── motion — minimal, only for feedback ── */
   --t-fast: 140ms ease;
   --t-base: 200ms ease;
   --t-slow: 320ms cubic-bezier(0.22, 1, 0.36, 1);
 
-  /* dark editing workspace (only used by the video editor) */
-  --editor-bg: #171a1f;
-  --editor-surface: #22262d;
-  --editor-surface-2: #2b3038;
-  --editor-border: #343a43;
-  --editor-text: #e9ebee;
-  --editor-text-muted: #9aa1ac;
-  --editor-accent: #8aa6e0;
+  /* ── dark editing workspace (video editor) — warm charcoal ── */
+  --editor-bg: #1c1b19;
+  --editor-surface: #262522;
+  --editor-surface-2: #2f2e2b;
+  --editor-border: #3a3833;
+  --editor-text: #f0ece4;
+  --editor-text-muted: #a9a399;
+  --editor-accent: #d6a24a;
 }

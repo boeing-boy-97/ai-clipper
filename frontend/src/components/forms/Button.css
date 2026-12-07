@@ -14,14 +14,13 @@
 .btn--block { width: 100%; }
 
 .btn--primary {
-  background: var(--brand-grad);
-  color: #fff;
+  background: var(--primary);
+  color: #fffdfc;
   box-shadow: var(--shadow-brand-sm);
-  background-size: 160% 160%;
-  background-position: 0% 50%;
+  transition: background var(--t-fast), box-shadow var(--t-fast), transform var(--t-fast);
 }
 .btn--primary:hover:not(:disabled) {
-  background-position: 100% 50%;
+  background: var(--primary-hover);
   box-shadow: var(--shadow-brand);
   transform: translateY(-1px);
 }
