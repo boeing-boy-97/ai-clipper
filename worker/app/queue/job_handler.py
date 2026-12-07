@@ -8,6 +8,7 @@ import time
 from app.config import CONFIG
 from app.database.repository import repository
 from app.pipeline.orchestrator import run_job
+from app.pipeline.state_manager import set_abort_check
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +64,16 @@ def handle_job(job: dict) -> tuple[bool, str | None]:
 
     hb = _JobHeartbeatThread(job_id, worker_id, CONFIG.heartbeat_interval_seconds)
     hb.start()
+    deadline = started + max(60, int(CONFIG.job_timeout_seconds))
+
+    def _abort_check() -> str | None:
+        if hb.lease_lost:
+            return "lease_lost"
+        if time.monotonic() > deadline:
+            return "timeout"
+        return None
+
+    set_abort_check(_abort_check)
     try:
         outcome = run_job(job) or {}
         elapsed = time.monotonic() - started
@@ -93,5 +104,6 @@ def handle_job(job: dict) -> tuple[bool, str | None]:
             log.exception("failed to record failure state for job %s", job_id)
         return False, f"{type(exc).__name__}: {exc}"[:400]
     finally:
+        set_abort_check(None)
         hb.stop()
         hb.join(timeout=2.0)

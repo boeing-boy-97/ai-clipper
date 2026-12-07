@@ -225,7 +225,7 @@ class Config:
     supabase_url: str = _clean("SUPABASE_URL").rstrip("/")
     supabase_service_role_key: str = _clean("SUPABASE_SERVICE_ROLE_KEY")
     supabase_anon_key: str = _clean("SUPABASE_ANON_KEY")
-    supabase_bucket: str = _clean("SUPABASE_STORAGE_BUCKET", "ac-media")
+    supabase_bucket: str = _clean("SUPABASE_STORAGE_BUCKET") or _clean("SUPABASE_BUCKET", "ac-media")
 
     storage_driver: str = _clean("STORAGE_DRIVER", "supabase")
     r2_account_id: str = _clean("R2_ACCOUNT_ID")
@@ -246,10 +246,11 @@ class Config:
     worker_poll_seconds: float = float(_clean("WORKER_POLL_SECONDS", "5"))
     stale_job_minutes: int = int(_clean("STALE_JOB_MINUTES", "20"))
     heartbeat_interval_seconds: int = int(_clean("WORKER_HEARTBEAT_SECONDS", "30"))
+    job_timeout_seconds: int = max(60, int(_clean("JOB_TIMEOUT_SECONDS", "3600")))
     worker_id: str = _clean("WORKER_ID") or _default_worker_id()
 
     # AI providers
-    transcriber: str = _clean("TRANSCRIBE_PROVIDER", "openai")
+    transcriber: str = _clean("TRANSCRIBE_PROVIDER") or _clean("TRANSCRIBER", "openai")
     groq_api_key: str = _clean("GROQ_API_KEY")
     openai_api_key: str = _clean("OPENAI_API_KEY")
     local_whisper_model: str = _clean("LOCAL_WHISPER_MODEL", "small")
@@ -258,6 +259,9 @@ class Config:
     gemini_api_key: str = _clean("GEMINI_API_KEY")
     analyze_provider: str = _clean("ANALYZE_PROVIDER", "gemini")
     gemini_model: str = _clean("GEMINI_MODEL", "gemini-2.5-flash")
+    # Set ALLOW_HEURISTIC_FALLBACK=false in strict production environments to fail loudly
+    # rather than falling back to the deterministic scorer when Gemini is unavailable.
+    allow_heuristic_fallback: bool = _bool("ALLOW_HEURISTIC_FALLBACK", True)
     credential_encryption_key: str = _clean("CREDENTIAL_ENCRYPTION_KEY")
 
     # Media

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import dns from "node:dns/promises";
 import net from "node:net";
 import { supabaseAdmin } from "../config/supabase.js";
 import { env } from "../config/env.js";
@@ -17,8 +18,10 @@ export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 
 const MAX_WEBHOOKS_PER_USER = 10;
 const DELIVERY_TIMEOUT_MS = 8_000;
+const MAX_DELIVERY_ATTEMPTS = 2;
+const RETRY_DELAY_MS = 750;
 
-function isPrivateOrReservedIp(host: string): boolean {
+export function isPrivateOrReservedIp(host: string): boolean {
   const clean = host.replace(/^\[|\]$/g, "").toLowerCase();
   if (clean === "localhost" || clean.endsWith(".localhost") || clean.endsWith(".local") || clean.endsWith(".internal")) {
     return true;
@@ -64,6 +67,39 @@ export function validateWebhookUrl(raw: string, opts?: { allowHttp?: boolean }):
     throw badRequest("Webhook URL cannot target localhost, private networks, or metadata endpoints");
   }
   return u.toString();
+}
+
+/**
+ * Resolves DNS right before outbound delivery to defend against DNS rebinding SSRF
+ * (where a public hostname resolves to loopback, RFC1918, or 169.254.169.254).
+ */
+export async function assertWebhookHostSafe(
+  safeUrl: string,
+  lookupFn: (hostname: string) => Promise<Array<{ address: string }>> = (h) =>
+    dns.lookup(h, { all: true }),
+): Promise<void> {
+  const u = new URL(safeUrl);
+  const cleanHost = u.hostname.replace(/^\[|\]$/g, "");
+  if (net.isIP(cleanHost)) {
+    if (isPrivateOrReservedIp(cleanHost)) {
+      throw badRequest("Webhook IP address is private or reserved");
+    }
+    return;
+  }
+  let records: Array<{ address: string }>;
+  try {
+    records = await lookupFn(cleanHost);
+  } catch {
+    throw badRequest("Webhook hostname could not be resolved");
+  }
+  if (!records.length) {
+    throw badRequest("Webhook hostname resolved to no addresses");
+  }
+  for (const rec of records) {
+    if (isPrivateOrReservedIp(rec.address)) {
+      throw badRequest("Webhook hostname resolves to a private, loopback, or metadata IP");
+    }
+  }
 }
 
 export function signWebhookPayload(secret: string, body: string, timestamp: number): string {
@@ -229,34 +265,48 @@ async function deliverOne(
   let statusCode: number | null = null;
   let ok = false;
   let errMsg: string | null = null;
+  let attempt = 1;
   const t0 = Date.now();
 
   try {
     const safeUrl = validateWebhookUrl(hook.url);
+    await assertWebhookHostSafe(safeUrl);
     const secret = decryptSecret(hook.encrypted_secret);
     const signature = signWebhookPayload(secret, body, timestamp);
 
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), DELIVERY_TIMEOUT_MS);
-    try {
-      const res = await fetch(safeUrl, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "user-agent": "ClipForgeAI-Webhooks/1.0",
-          "x-clipforge-event": event,
-          "x-clipforge-delivery": deliveryId,
-          "x-clipforge-signature": signature,
-        },
-        body,
-        redirect: "manual",
-        signal: ctrl.signal,
-      });
-      statusCode = res.status;
-      ok = res.status >= 200 && res.status < 300;
-      if (!ok) errMsg = `Endpoint responded with HTTP ${res.status}`;
-    } finally {
-      clearTimeout(timer);
+    for (attempt = 1; attempt <= MAX_DELIVERY_ATTEMPTS; attempt++) {
+      statusCode = null;
+      errMsg = null;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), DELIVERY_TIMEOUT_MS);
+      let retryable = false;
+      try {
+        const res = await fetch(safeUrl, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "user-agent": "ClipForgeAI-Webhooks/1.0",
+            "x-clipforge-event": event,
+            "x-clipforge-delivery": deliveryId,
+            "x-clipforge-signature": signature,
+          },
+          body,
+          redirect: "manual",
+          signal: ctrl.signal,
+        });
+        statusCode = res.status;
+        ok = res.status >= 200 && res.status < 300;
+        if (ok) break;
+        errMsg = `Endpoint responded with HTTP ${res.status}`;
+        retryable = res.status >= 500 || res.status === 429;
+      } catch (e) {
+        errMsg = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+        retryable = true;
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!retryable || attempt >= MAX_DELIVERY_ATTEMPTS) break;
+      await new Promise((r) => setTimeout(r, RETRY_DELAY_MS * attempt));
     }
   } catch (e) {
     errMsg = (e instanceof Error ? e.message : String(e)).slice(0, 300);
@@ -271,7 +321,7 @@ async function deliverOne(
     payload: envelope,
     status_code: statusCode,
     ok,
-    attempt: 1,
+    attempt: Math.min(attempt, MAX_DELIVERY_ATTEMPTS),
     duration_ms: durationMs,
     error: errMsg,
   });

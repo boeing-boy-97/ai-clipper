@@ -284,6 +284,8 @@ export const api = {
 
   getJob: (id: string) => request<Job>(`/jobs/${id}`),
 
+  cancelJob: (id: string) => request<Job>(`/jobs/${id}/cancel`, { method: "POST" }),
+
   retryJob: (id: string) => request<Job>(`/jobs/${id}/retry`, { method: "POST" }),
 
   listAllClips: (params?: { project_id?: string; status?: string; limit?: number }) => {

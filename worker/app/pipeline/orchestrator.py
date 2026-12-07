@@ -22,7 +22,7 @@ from app.media.subject_tracker import analyze_framing, resolve_layout
 from app.media.thumbnail import make_thumbnail
 from app.notifications.notifier import job_completed, job_failed, job_retrying
 from app.pipeline import checkpoints
-from app.pipeline.state_manager import StageCancelled, StateManager
+from app.pipeline.state_manager import JobTimeoutError, StageCancelled, StateManager
 from app.rendering.cropper import SAFE_LAYOUTS
 from app.rendering.output_validator import validate_output
 from app.rendering.renderer import normalize_edit_segments, render_clip
@@ -263,10 +263,12 @@ def run_process_job(job: dict) -> dict:
 
         transcript = {"segments": segments, **cached}
 
-        # 4 ── AI moment detection (with graceful heuristic fallback)
+        # 4 ── AI moment detection (explicitly labeled heuristic fallback when enabled)
         state.stage("detecting_moments", "AI is finding the best moments")
         duration = info["duration_seconds"]
         raw: list[dict] = []
+        selection_source = "ai"
+        ai_error: Exception | None = None
         try:
             raw = detect_moments(
                 segments=transcript["segments"], duration=duration, settings=settings,
@@ -274,10 +276,23 @@ def run_process_job(job: dict) -> dict:
                 api_key=ai_cfg["gemini_key"] or None,
                 model=ai_cfg["analysis_model"],
             )
-        except Exception as exc:  # noqa: BLE001 - fall back rather than fail the whole job
-            log.warning("AI analysis unavailable (%s); using heuristic scorer", exc)
+        except Exception as exc:  # noqa: BLE001 - handled below per ALLOW_HEURISTIC_FALLBACK
+            ai_error = exc
+            log.warning("AI analysis unavailable (%s)", exc)
         if not raw:
-            state.intra("detecting_moments", 0.9, "AI unavailable — using built-in moment scorer")
+            if CONFIG.analyze_provider != "heuristic" and not CONFIG.allow_heuristic_fallback:
+                reason = f": {ai_error}" if ai_error else " (returned no candidates)"
+                raise AIErrorAlias(
+                    f"Gemini moment detection failed{reason} and ALLOW_HEURISTIC_FALLBACK=false",
+                    retryable=bool(getattr(ai_error, "retryable", False)),
+                )
+            selection_source = "heuristic_fallback"
+            log.warning(
+                "using deterministic heuristic_fallback moment scorer job_id=%s (ai_error=%s)",
+                job_id,
+                ai_error,
+            )
+            state.intra("detecting_moments", 0.9, "AI unavailable — using fallback moment scorer")
             raw = heuristic_candidates(
                 transcript["segments"], min_d=settings["min_duration"],
                 max_d=settings["max_duration"], wanted=settings["clip_count"] * 3,
@@ -307,7 +322,8 @@ def run_process_job(job: dict) -> dict:
                 "hook": (c.get("hook") or "")[:200], "title": (c.get("title") or c.get("hook") or "Clip")[:160],
                 "reason": (c.get("reason") or "")[:1000], "category": c.get("category"),
                 "transcript_excerpt": (c.get("transcript_excerpt") or "")[:1200],
-                "scores": c.get("scores") or {}, "score": c.get("score", 0), "selected": True,
+                "scores": {**(c.get("scores") or {}), "selection_source": selection_source},
+                "score": c.get("score", 0), "selected": True,
             }
             for c in chosen
         ])
@@ -654,8 +670,11 @@ def run_job(job: dict) -> dict:
         )
         return result
     except StageCancelled:
-        log.warning("job %s cancelled", job["id"])
+        log.warning("job %s cancelled or lease lost", job["id"])
         return {"cancelled": True}
+    except JobTimeoutError as exc:
+        _fail(job, "job_timeout", str(exc))
+        return {"error": str(exc)}
     except (MediaError, ImportError_, DriveImportError) as exc:
         if isinstance(exc, MediaError):
             code = "media_error"
