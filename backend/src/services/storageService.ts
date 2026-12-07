@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, HeadObjectCommand, DeleteObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, HeadObjectCommand, DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { env } from "../config/env.js";
 import { supabaseAdmin } from "../config/supabase.js";
@@ -89,6 +89,61 @@ export const storage = {
       return;
     }
     await supabaseAdmin.storage.from(env.supabaseBucket).remove([key]);
+  },
+
+  /**
+   * Lists every object key under a prefix.
+   *
+   * R2 uses S3 ListObjectsV2 with continuation-token pagination (the bucket may
+   * hold more than 1000 objects). Supabase Storage paginates at 100 per call and
+   * returns folders as entries with a null id, so it recurses one level and pages
+   * until exhausted. Centralising both drivers here keeps the cleanup/orphan sweep
+   * from silently returning an empty list on R2 (which would make a cleanup job
+   * look successful while deleting nothing).
+   */
+  async listPrefix(prefix: string): Promise<string[]> {
+    if (env.storageDriver === "r2") {
+      const out: string[] = [];
+      const norm = prefix.replace(/^\/+/, "");
+      let continuationToken: string | undefined;
+      for (;;) {
+        const res = await r2().send(
+          new ListObjectsV2Command({
+            Bucket: env.r2.bucket,
+            Prefix: norm,
+            ContinuationToken: continuationToken,
+          }),
+        );
+        for (const obj of res.Contents ?? []) {
+          if (obj.Key) out.push(obj.Key);
+        }
+        if (!res.IsTruncated || !res.NextContinuationToken) break;
+        continuationToken = res.NextContinuationToken;
+      }
+      return out;
+    }
+    // Supabase: recursive folder enumeration with offset pagination.
+    const out: string[] = [];
+    const queue = [prefix.replace(/^\/+/, "").replace(/\/+$/, "")];
+    while (queue.length) {
+      const dir = queue.shift() as string;
+      let offset = 0;
+      for (;;) {
+        const { data, error } = await supabaseAdmin.storage
+          .from(env.supabaseBucket)
+          .list(dir, { limit: 100, offset });
+        if (error) throw serverError(`could not list ${dir || "/"}: ${error.message}`);
+        if (!data?.length) break;
+        for (const entry of data as Array<{ name: string; id: string | null }>) {
+          const full = dir ? `${dir}/${entry.name}` : entry.name;
+          if (entry.id === null) queue.push(full);
+          else out.push(full);
+        }
+        if (data.length < 100) break;
+        offset += 100;
+      }
+    }
+    return out;
   },
 };
 

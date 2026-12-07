@@ -1,4 +1,3 @@
-import { env } from "../config/env.js";
 import { supabaseAdmin } from "../config/supabase.js";
 import { storage } from "./storageService.js";
 import { logger } from "../utils/logger.js";
@@ -119,40 +118,14 @@ export async function collectProjectKeys(projectId: string, userId: string): Pro
 }
 
 /**
- * Lists objects under a prefix.
- *
- * Supabase Storage paginates at 100 per call and returns folders as entries with a null id, so this
- * recurses one level for directories and pages until exhausted. R2 would need S3 ListObjectsV2; the
- * driver check keeps that honest rather than silently returning an empty list, which would make a
- * cleanup job look successful while deleting nothing.
+ * Lists objects under a prefix by delegating to the storage driver's own
+ * `listPrefix`. Both the Supabase and R2 drivers implement it (R2 via S3
+ * ListObjectsV2 with continuation-token pagination), so the cleanup/orphan
+ * sweep works identically on either backend instead of silently returning an
+ * empty list on R2.
  */
 export async function listPrefix(prefix: string): Promise<string[]> {
-  if (env.storageDriver === "r2") {
-    throw new Error("prefix listing is not implemented for the r2 driver (needs ListObjectsV2)");
-  }
-  const out: string[] = [];
-  // Normalise both ends: a caller passing `users/x/projects/y/` and one passing `users/x/projects/y`
-  // must enumerate the same objects, and a trailing slash must not produce `...//name` keys.
-  const queue = [prefix.replace(/^\/+/, "").replace(/\/+$/, "")];
-  while (queue.length) {
-    const dir = queue.shift() as string;
-    let offset = 0;
-    for (;;) {
-      const { data, error } = await supabaseAdmin.storage
-        .from(env.supabaseBucket)
-        .list(dir, { limit: 100, offset });
-      if (error) throw new Error(`could not list ${dir || "/"}: ${error.message}`);
-      if (!data?.length) break;
-      for (const entry of data as Array<{ name: string; id: string | null }>) {
-        const full = dir ? `${dir}/${entry.name}` : entry.name;
-        if (entry.id === null) queue.push(full);
-        else out.push(full);
-      }
-      if (data.length < 100) break;
-      offset += 100;
-    }
-  }
-  return out;
+  return storage.listPrefix(prefix);
 }
 
 /**

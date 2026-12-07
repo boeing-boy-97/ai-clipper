@@ -118,6 +118,8 @@ export const env = {
   youtubeApiKey: process.env.YOUTUBE_API_KEY ?? "",
   // URL import is opt-in only: the default pipeline requires an authorized original file.
   youtubeDownloadEnabled: (process.env.YOUTUBE_DOWNLOAD_ENABLED ?? "false") === "true",
+  // Google Drive import is opt-in on the same principle; requires a drive.readonly OAuth grant.
+  driveDownloadEnabled: (process.env.DRIVE_DOWNLOAD_ENABLED ?? "false") === "true",
   jwtSecret: secret("JWT_SECRET", DEV_JWT_FALLBACK),
 
   // Shared secret the worker/publisher (and Railway cron) present to internal endpoints.
@@ -131,6 +133,11 @@ export const env = {
     clientId: process.env.YOUTUBE_CLIENT_ID ?? "",
     clientSecret: process.env.YOUTUBE_CLIENT_SECRET ?? "",
     redirectUri: process.env.YOUTUBE_REDIRECT_URI ?? "",
+  },
+  googleDriveOauth: {
+    clientId: process.env.GOOGLE_DRIVE_CLIENT_ID ?? "",
+    clientSecret: process.env.GOOGLE_DRIVE_CLIENT_SECRET ?? "",
+    redirectUri: process.env.GOOGLE_DRIVE_REDIRECT_URI ?? "",
   },
   metaOauth: {
     appId: process.env.META_APP_ID ?? "",

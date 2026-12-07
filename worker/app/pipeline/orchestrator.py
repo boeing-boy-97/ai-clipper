@@ -12,6 +12,7 @@ from app.database.credentials import resolve_user_ai_config
 from app.database.repository import repository
 from app.ingestion.media_validator import validate_landed_file
 from app.ingestion.r2_downloader import download_source
+from app.ingestion.google_drive_importer import download_google_drive
 from app.ingestion.youtube_importer import ImportError_, download_youtube
 from app.media.audio_extractor import extract_audio
 from app.media.probe import MediaError, probe
@@ -146,6 +147,11 @@ def run_process_job(job: dict) -> dict:
                 )
             else:
                 local = download_source(source["object_key"], ws.path("input", "source.mp4"))
+        elif source["provider"] == "drive":
+            local = download_google_drive(
+                source["external_file_id"], ws.path("input"), job["user_id"],
+                on_progress=lambda f: state.intra("importing", f, f"Downloading from Google Drive {int(f * 100)}%"),
+            )
         else:
             local = download_source(source["object_key"], ws.path("input", "source.mp4"))
 
@@ -382,6 +388,8 @@ def run_render_job(job: dict) -> dict:
         state.stage("importing", "Fetching original media")
         if source["provider"] == "youtube" and not source.get("object_key"):
             local = download_youtube(source["external_file_id"], ws.path("input"))
+        elif source["provider"] == "drive" and not source.get("object_key"):
+            local = download_google_drive(source["external_file_id"], ws.path("input"), job["user_id"])
         else:
             local = download_source(source["object_key"], ws.path("input", "source.mp4"))
 
