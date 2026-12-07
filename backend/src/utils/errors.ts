@@ -17,3 +17,4 @@ export const notFound = (m = "Resource not found") => new AppError(404, "not_fou
 export const conflict = (m: string) => new AppError(409, "conflict", m);
 export const tooMany = (m = "Too many requests") => new AppError(429, "rate_limited", m);
 export const serverError = (m = "Something went wrong") => new AppError(500, "server_error", m);
+export const serviceUnavailable = (m = "Service temporarily unavailable") => new AppError(503, "service_unavailable", m);
