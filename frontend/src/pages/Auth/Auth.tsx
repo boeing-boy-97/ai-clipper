@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Button } from "../../components/forms/Button";
 import { Field } from "../../components/forms/Field";
@@ -54,7 +54,9 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
   const [showPass, setShowPass] = useState(false);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busyMode, setBusyMode] = useState<"password" | "google" | null>(null);
+  const authInFlightRef = useRef(false);
+  const busy = busyMode !== null;
   const [verifyNotice, setVerifyNotice] = useState(false);
   // Pre-flight Firebase health: probe the project once on mount so an
   // invalid/expired API key is surfaced immediately, instead of only after a
@@ -92,8 +94,9 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setTouched({ email: true, password: true, confirm: true });
-    if (!valid) return;
-    setBusy(true); setErr(null);
+    if (!valid || authInFlightRef.current) return;
+    authInFlightRef.current = true;
+    setBusyMode("password"); setErr(null);
     try {
       // Load the Firebase-backed auth functions on demand so the form can paint
       // (and first contentful paint) without waiting for the ~475 KB Firebase
@@ -106,11 +109,16 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
       nav("/overview");
     } catch (e) {
       setErr(await friendlyAuthError(e, "Could not complete sign-in."));
-    } finally { setBusy(false); }
+    } finally {
+      authInFlightRef.current = false;
+      setBusyMode(null);
+    }
   }
 
   async function googleAuth() {
-    setBusy(true); setErr(null);
+    if (authInFlightRef.current) return;
+    authInFlightRef.current = true;
+    setBusyMode("google"); setErr(null);
     try {
       const { signInWithGoogle } = await import("../../services/auth");
       const res = await signInWithGoogle();
@@ -118,7 +126,10 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
       nav("/overview");
     } catch (e) {
       setErr(await friendlyAuthError(e, "Could not complete Google sign-in."));
-    } finally { setBusy(false); }
+    } finally {
+      authInFlightRef.current = false;
+      setBusyMode(null);
+    }
   }
 
   return (
@@ -143,6 +154,9 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
       </aside>
 
       <main className="auth__main" id="main-content">
+        <Link to="/" className="auth__mobile-brand">
+          <Logo size={26} />
+        </Link>
         <div className="auth__card">
           <h1 className="auth__title">{isSignup ? "Create your workspace" : "Sign in"}</h1>
           <p className="auth__sub">
@@ -161,17 +175,38 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
             </InlineNote>
           )}
 
-          <Button type="button" variant="secondary" block disabled={busy} onClick={googleAuth}>
-            <span className="auth__google">
-              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden>
+          <button
+            type="button"
+            className="auth__google"
+            disabled={busy}
+            aria-busy={busyMode === "google" || undefined}
+            onClick={googleAuth}
+          >
+            {busyMode === "google" ? (
+              <span className="auth__google-spinner" aria-hidden="true" />
+            ) : (
+              <svg
+                className="auth__google-icon"
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                focusable="false"
+              >
                 <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
                 <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
                 <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
                 <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
               </svg>
-              <span>{isSignup ? "Sign up with Google" : "Continue with Google"}</span>
+            )}
+            <span className="auth__google-label">
+              {busyMode === "google"
+                ? "Continuing with Google…"
+                : isSignup
+                  ? "Sign up with Google"
+                  : "Continue with Google"}
             </span>
-          </Button>
+          </button>
 
           <div className="auth__divider"><span>or</span></div>
 
@@ -208,8 +243,14 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
             )}
 
             <InlineError>{err}</InlineError>
-            <Button type="submit" variant="primary" block loading={busy} disabled={busy}>
-              {busy ? "Please wait…" : isSignup ? "Create account" : "Sign in"}
+            <Button
+              type="submit"
+              variant="primary"
+              block
+              loading={busyMode === "password"}
+              disabled={busy}
+            >
+              {busyMode === "password" ? "Please wait…" : isSignup ? "Create account" : "Sign in"}
             </Button>
           </form>
 

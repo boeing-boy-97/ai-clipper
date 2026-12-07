@@ -10,9 +10,11 @@
  * accent). `LogoMark` renders just the badge for tight spaces (favicon,
  * avatar, small inline use).
  */
+import { useId } from "react";
 import "./Logo.css";
 
 export function LogoMark({ size = 32, className }: { size?: number; className?: string }) {
+  const gradId = useId();
   return (
     <svg
       className={className}
@@ -25,13 +27,13 @@ export function LogoMark({ size = 32, className }: { size?: number; className?: 
       role="img"
     >
       <defs>
-        <linearGradient id="cf-mark-bg" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+        <linearGradient id={gradId} x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
           <stop stopColor="#a94b38" />
           <stop offset="0.5" stopColor="#b85940" />
           <stop offset="1" stopColor="#d6a24a" />
         </linearGradient>
       </defs>
-      <rect width="32" height="32" rx="9" fill="url(#cf-mark-bg)" />
+      <rect width="32" height="32" rx="9" fill={`url(#${gradId})`} />
       {/* play triangle */}
       <path d="M12.2 10.6 L22.4 16 L12.2 21.4 Z" fill="#ffffff" />
       {/* clip / clamp bar on the right of the triangle */}
