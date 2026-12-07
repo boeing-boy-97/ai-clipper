@@ -75,23 +75,20 @@ function PageFallback() {
  * here (it only fires for authenticated requests, so it is harmless on public
  * pages).
  */
+const PUBLIC_AUTH_SAFE_PATHS = new Set([
+  "/",
+  "/login",
+  "/signup",
+  "/forgot-password",
+  "/pricing",
+  "/faq",
+  "/privacy",
+  "/terms",
+  "/security",
+]);
+
 export default function Root() {
   const location = useLocation();
-  const navigate = useNavigate();
-
-  // Global session-expiry recovery: when an authenticated request is rejected with 401
-  // even after the API client's forced-refresh retry, sign out and go straight to the
-  // login screen. This means an expired/invalid session is recovered gracefully instead
-  // of surfacing the raw "Invalid or expired session" error on every page.
-  // `signOut` is imported dynamically so the Firebase SDK stays out of the entry chunk.
-  useEffect(() => {
-    setUnauthorizedHandler(() => {
-      void import("./services/auth")
-        .then((m) => m.signOut())
-        .finally(() => navigate("/login", { replace: true }));
-    });
-    return () => setUnauthorizedHandler(() => {});
-  }, [navigate]);
 
   // Only load the auth/Firebase chunk when the route can need a session.
   const authEnabled = location.pathname !== "/";
@@ -106,6 +103,28 @@ export default function Root() {
 function App() {
   const { email, loading, setEmail } = useAuthContext();
   const location = useLocation();
+  const navigate = useNavigate();
+
+  // Global session-expiry recovery: only fires when an authenticated request is
+  // rejected with HTTP 401 even after the API client's forced-refresh retry (never
+  // on HTTP 503 backend/database outages). Clears local auth state before navigating
+  // and ignores public routes so we cannot enter a /login <-> /overview loop.
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      if (PUBLIC_AUTH_SAFE_PATHS.has(window.location.pathname)) return;
+      setEmail(null);
+      void import("./services/auth")
+        .then((m) => m.signOut())
+        .catch(() => undefined)
+        .finally(() => {
+          setEmail(null);
+          if (window.location.pathname !== "/login") {
+            navigate("/login", { replace: true });
+          }
+        });
+    });
+    return () => setUnauthorizedHandler(() => {});
+  }, [navigate, setEmail]);
 
   // Per-route SEO. The landing page is the indexable public surface; the auth
   // screens and every dashboard route are noindex (a courtesy — auth is still

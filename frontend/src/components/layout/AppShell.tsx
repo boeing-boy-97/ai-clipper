@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink, Link, useNavigate } from "react-router-dom";
 import { signOut } from "../../services/auth";
 import { settingsApi } from "../../services/integrations";
-import { DEMO } from "../../services/api";
+import { DEMO, subscribeServiceStatus, type ServiceStatus } from "../../services/api";
 import { Button } from "../forms/Button";
 import { NotificationBell } from "../navigation/NotificationBell";
 import { SkipLink } from "../feedback/SkipLink";
@@ -64,6 +64,12 @@ export function AppShell({ children, email }: { children: React.ReactNode; email
   // Role comes from the API, not from the token: hiding a nav item is a courtesy, the server
   // still enforces every admin route. Unknown role hides admin items rather than showing them.
   const [isAdmin, setIsAdmin] = useState(false);
+  const [serviceStatus, setServiceStatus] = useState<ServiceStatus>({
+    unavailable: false,
+    message: null,
+  });
+
+  useEffect(() => subscribeServiceStatus(setServiceStatus), []);
 
   useEffect(() => {
     if (DEMO) return;
@@ -130,7 +136,20 @@ export function AppShell({ children, email }: { children: React.ReactNode; email
             <NotificationBell />
           </div>
         </header>
-        <main className="content" id="main-content">{children}</main>
+        <main className="content" id="main-content">
+          {serviceStatus.unavailable && (
+            <div className="shell__outage" role="status" aria-live="polite">
+              <span>
+                {serviceStatus.message ??
+                  "The backend service is temporarily unavailable. You are still signed in."}
+              </span>
+              <Button variant="ghost" size="sm" onClick={() => window.location.reload()}>
+                Retry
+              </Button>
+            </div>
+          )}
+          {children}
+        </main>
       </div>
     </div>
   );

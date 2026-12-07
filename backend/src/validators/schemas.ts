@@ -24,7 +24,7 @@ export const settingsSchema = settingsObject.refine((s) => s.max_duration > s.mi
 export const settingsPatchSchema = settingsObject.partial();
 
 export const createProjectSchema = z.object({
-  name: z.string().min(1).max(120),
+  name: z.string().trim().min(1).max(120),
   youtube_url: z.string().url().optional().nullable(),
   settings: settingsPatchSchema.optional(),
 });

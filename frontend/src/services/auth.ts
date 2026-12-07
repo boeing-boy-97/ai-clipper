@@ -4,6 +4,7 @@ import {
   confirmPasswordReset,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  onIdTokenChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -12,11 +13,30 @@ import {
   updateProfile,
   type User,
 } from "firebase/auth";
-import { auth, googleProvider, syncUserProfile, firebaseApiKey } from "../firebase";
-import { setTokenProvider, setTokenRefresher, resetSessionGuard, apiCall } from "./api";
+import {
+  auth,
+  authPersistenceReady,
+  googleProvider,
+  syncUserProfile,
+  firebaseApiKey,
+} from "../firebase";
+import {
+  clearServiceStatus,
+  setTokenProvider,
+  setTokenRefresher,
+  resetSessionGuard,
+  apiCall,
+} from "./api";
 import { diagnoseInternalError } from "./authErrors";
 
-setTokenProvider(async () => (auth.currentUser ? auth.currentUser.getIdToken() : null));
+// Always await Firebase persistence setup and auth-state hydration before
+// reading `auth.currentUser`, preventing premature unauthenticated 401s right
+// after a full page reload on protected routes.
+setTokenProvider(async () => {
+  await authPersistenceReady;
+  await auth.authStateReady();
+  return auth.currentUser ? auth.currentUser.getIdToken() : null;
+});
 
 /** Minimal shape of the backend's `/diagnose/firebase` response. */
 interface FirebaseDiagnosis {
@@ -56,18 +76,27 @@ async function enrichAuthError(error: unknown): Promise<Error> {
   return formatAuthError(error);
 }
 
+let inflightTokenRefresh: Promise<string | null> | null = null;
+
 /**
- * Forces a fresh ID token from Firebase (bypassing the cached one). The API client uses
- * this to recover from a stale/expired token: when a request is rejected with 401 it
- * refreshes and retries once before deciding the session is dead.
+ * Forces a fresh ID token from Firebase (bypassing the cached one), deduplicating
+ * concurrent calls when several requests fail with 401 simultaneously. The API client
+ * uses this to recover from a stale/expired token before deciding the session is dead.
  */
 export async function refreshIdToken(): Promise<string | null> {
-  if (!auth.currentUser) return null;
-  try {
-    return await auth.currentUser.getIdToken(true);
-  } catch {
-    return null;
+  await authPersistenceReady;
+  await auth.authStateReady();
+  const user = auth.currentUser;
+  if (!user) return null;
+  if (!inflightTokenRefresh) {
+    inflightTokenRefresh = user
+      .getIdToken(true)
+      .catch(() => null)
+      .finally(() => {
+        inflightTokenRefresh = null;
+      });
   }
+  return inflightTokenRefresh;
 }
 
 setTokenRefresher(refreshIdToken);
@@ -117,6 +146,7 @@ function formatAuthError(error: unknown): Error {
 }
 
 export async function getSession(): Promise<{ user: { id: string; email: string } } | null> {
+  await authPersistenceReady;
   await auth.authStateReady();
   const user = auth.currentUser;
   if (!user) return null;
@@ -125,9 +155,11 @@ export async function getSession(): Promise<{ user: { id: string; email: string 
 
 export async function signIn(email: string, password: string): Promise<{ user: User }> {
   try {
+    await authPersistenceReady;
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
     void syncUserProfile(cred.user, "password").catch((e) => console.warn("Profile sync skipped:", e));
     resetSessionGuard();
+    clearServiceStatus();
     return { user: cred.user };
   } catch (error) {
     throw await enrichAuthError(error);
@@ -136,6 +168,7 @@ export async function signIn(email: string, password: string): Promise<{ user: U
 
 export async function signUp(email: string, password: string, name?: string): Promise<{ user: User }> {
   try {
+    await authPersistenceReady;
     const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
     const displayName = (name?.trim() || email.split("@")[0]).slice(0, 120);
     if (displayName) {
@@ -144,6 +177,7 @@ export async function signUp(email: string, password: string, name?: string): Pr
     void sendEmailVerification(cred.user).catch(() => {});
     void syncUserProfile(cred.user, "password").catch((e) => console.warn("Profile sync skipped:", e));
     resetSessionGuard();
+    clearServiceStatus();
     return { user: cred.user };
   } catch (error) {
     throw await enrichAuthError(error);
@@ -152,9 +186,11 @@ export async function signUp(email: string, password: string, name?: string): Pr
 
 export async function signInWithGoogle(): Promise<{ user: User }> {
   try {
+    await authPersistenceReady;
     const cred = await signInWithPopup(auth, googleProvider);
     void syncUserProfile(cred.user, "google").catch((e) => console.warn("Profile sync skipped:", e));
     resetSessionGuard();
+    clearServiceStatus();
     return { user: cred.user };
   } catch (error) {
     throw await enrichAuthError(error);
@@ -162,13 +198,42 @@ export async function signInWithGoogle(): Promise<{ user: User }> {
 }
 
 export async function signOut(): Promise<void> {
+  clearServiceStatus();
   await firebaseSignOut(auth);
+  resetSessionGuard();
 }
 
 export function onAuthChange(cb: (email: string | null) => void): () => void {
-  return onAuthStateChanged(auth, (user) => {
-    cb(user?.email ?? null);
+  let active = true;
+  let hydrated = false;
+
+  const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+    if (!active || !hydrated) return;
+    if (user) resetSessionGuard();
+    cb(user ? (user.email ?? user.uid) : null);
   });
+
+  // Reset the 401 session guard whenever Firebase silently rotates the ID token.
+  const unsubscribeToken = onIdTokenChanged(auth, (user) => {
+    if (!active) return;
+    if (user) resetSessionGuard();
+  });
+
+  void authPersistenceReady
+    .then(() => auth.authStateReady())
+    .finally(() => {
+      if (!active) return;
+      hydrated = true;
+      const user = auth.currentUser;
+      if (user) resetSessionGuard();
+      cb(user ? (user.email ?? user.uid) : null);
+    });
+
+  return () => {
+    active = false;
+    unsubscribeAuth();
+    unsubscribeToken();
+  };
 }
 
 // ───────────────────────── password reset ─────────────────────────

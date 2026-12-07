@@ -19,7 +19,51 @@ const _API_BASE = import.meta.env.VITE_API_BASE_URL as string | undefined;
 export const MISSING_CONFIG =
   import.meta.env.PROD && (_API_BASE === undefined || _API_BASE.trim() === "");
 
-const BASE = _API_BASE ?? "/api/v1";
+const BASE = (_API_BASE?.trim() || "/api/v1").replace(/\/+$/, "");
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  isAuthError: boolean;
+  isServiceUnavailable: boolean;
+  isNetworkError: boolean;
+
+  constructor(message: string, status: number, code: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.isAuthError = status === 401;
+    this.isServiceUnavailable = status === 503 || status === 502 || status === 504;
+    this.isNetworkError = status === 0;
+  }
+}
+
+export type ServiceStatus = { unavailable: boolean; message: string | null };
+const serviceListeners = new Set<(status: ServiceStatus) => void>();
+let lastServiceStatus: ServiceStatus = { unavailable: false, message: null };
+
+function updateServiceStatus(next: ServiceStatus) {
+  if (
+    lastServiceStatus.unavailable === next.unavailable &&
+    lastServiceStatus.message === next.message
+  ) {
+    return;
+  }
+  lastServiceStatus = next;
+  for (const listener of serviceListeners) listener(next);
+}
+
+/** Subscribes UI banners to backend 503/outage state without logging the user out. */
+export function subscribeServiceStatus(listener: (status: ServiceStatus) => void): () => void {
+  serviceListeners.add(listener);
+  listener(lastServiceStatus);
+  return () => serviceListeners.delete(listener);
+}
+
+export function clearServiceStatus() {
+  updateServiceStatus({ unavailable: false, message: null });
+}
 
 let tokenProvider: () => Promise<string | null> = async () => null;
 export function setTokenProvider(fn: () => Promise<string | null>) {
@@ -39,18 +83,31 @@ export function setTokenRefresher(fn: () => Promise<string | null>) {
 /**
  * Fired when a request was authenticated (a token was sent) but the server rejected it
  * with 401 even after a forced refresh — i.e. the session is genuinely invalid/expired.
- * The app registers this to sign out and return to the login screen, so the raw 401 is
- * never surfaced as "Something went wrong" on every page.
+ * NEVER fires for HTTP 503/502/504/500/403/429 or transient network errors.
  */
 let onUnauthorized: () => void = () => {};
 export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn;
 }
 
-// Guards against multiple concurrent 401s each triggering a sign-out/redirect.
+// Guards against multiple concurrent 401s each triggering a sign-out/redirect or
+// stampeding Firebase with parallel forced token refreshes.
 let unauthorizedFired = false;
+let inflightRefresh: Promise<string | null> | null = null;
 
-/** Resets the session-expiry guard after a fresh sign-in, so a later genuine expiry fires again. */
+async function refreshTokenOnce(): Promise<string | null> {
+  if (!inflightRefresh) {
+    inflightRefresh = Promise.resolve()
+      .then(() => tokenRefresher())
+      .catch(() => null)
+      .finally(() => {
+        inflightRefresh = null;
+      });
+  }
+  return inflightRefresh;
+}
+
+/** Resets the session-expiry guard after a fresh sign-in or token rotation. */
 export function resetSessionGuard() {
   unauthorizedFired = false;
 }
@@ -59,31 +116,61 @@ type Envelope<T> = { success: boolean; data: T; message?: string; error?: { code
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = await tokenProvider();
-  let res = await sendRequest(path, init, token);
+  let res: Response;
+  try {
+    res = await sendRequest(path, init, token);
+  } catch {
+    throw new ApiError(
+      "Could not reach the backend API. Your session is still active — please try again.",
+      0,
+      "network_error",
+    );
+  }
 
-  // A 401 on a request that carried a token means the session token is stale or the
-  // session is gone. Recover gracefully: force-refresh the token and retry once. Only
-  // if the server still refuses do we treat the session as dead — fire the unauthorized
-  // handler (sign out + redirect) instead of surfacing "Invalid or expired session" as a
-  // raw error on every page.
+  // Only recover/sign-out on genuine HTTP 401 when an auth token was presented.
+  // Backend 503/502/504/500 errors keep the user signed in and never redirect to /login.
   if (res.status === 401 && token && !unauthorizedFired) {
-    const fresh = await tokenRefresher();
+    const fresh = await refreshTokenOnce();
     if (fresh) {
-      res = await sendRequest(path, init, fresh);
+      try {
+        res = await sendRequest(path, init, fresh);
+      } catch {
+        throw new ApiError(
+          "Could not reach the backend API after refreshing your session — please try again.",
+          0,
+          "network_error",
+        );
+      }
     }
-    if (res.status === 401) {
+    if (res.status === 401 && !unauthorizedFired) {
       unauthorizedFired = true;
       onUnauthorized();
     }
   }
 
-  const body = (await res.json().catch(() => ({}))) as Envelope<T> & { error?: { message: string } };
-  if (!res.ok || body.success === false) {
-    throw new Error(body.error?.message ?? `Request failed (${res.status})`);
+  const body = (await res.json().catch(() => ({}))) as Envelope<T> & {
+    error?: { code?: string; message?: string };
+  };
+
+  if (res.status === 503 || res.status === 502 || res.status === 504) {
+    const msg =
+      body.error?.message ??
+      "The backend service is temporarily unavailable. Your session is still active — please retry in a moment.";
+    updateServiceStatus({ unavailable: true, message: msg });
+    throw new ApiError(msg, res.status, body.error?.code ?? "service_unavailable");
   }
-  // A successful response means the session is healthy again — reset the guard so a
-  // later, genuine expiry can fire the handler again.
+
+  if (!res.ok || body.success === false) {
+    throw new ApiError(
+      body.error?.message ?? `Request failed (${res.status})`,
+      res.status,
+      body.error?.code ?? "request_failed",
+    );
+  }
+
+  // A successful response means both the session and backend are healthy.
   unauthorizedFired = false;
+  clearServiceStatus();
   return body.data;
 }
 

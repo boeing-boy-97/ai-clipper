@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { DEMO } from "../../services/api";
+import { ApiError, DEMO } from "../../services/api";
 import { type AppNotification, notificationsApi } from "../../services/integrations";
 import "./NotificationBell.css";
 
@@ -46,22 +46,40 @@ export function NotificationBell() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const pollMsRef = useRef(60_000);
 
   const load = useCallback(async () => {
     if (DEMO) return;
     try {
       setItems(await notificationsApi.list());
       setError(null);
+      pollMsRef.current = 60_000;
     } catch (e) {
-      // A failed poll must stay quiet — losing the bell for one cycle is not worth a banner.
-      setError(e instanceof Error ? e.message : "Could not load notifications");
+      // Back off quietly during 503/network outages instead of hammering a degraded API.
+      if (e instanceof ApiError && (e.isServiceUnavailable || e.isNetworkError)) {
+        pollMsRef.current = Math.min(pollMsRef.current * 2, 300_000);
+        setError("Notifications temporarily unavailable — your session is still active.");
+      } else {
+        setError(e instanceof Error ? e.message : "Could not load notifications");
+      }
     }
   }, []);
 
   useEffect(() => {
-    load();
-    const timer = window.setInterval(load, 60_000);
-    return () => window.clearInterval(timer);
+    let cancelled = false;
+    let timer: number | null = null;
+    const schedule = () => {
+      if (cancelled) return;
+      timer = window.setTimeout(async () => {
+        await load();
+        schedule();
+      }, pollMsRef.current);
+    };
+    void load().then(schedule);
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
   }, [load]);
 
   useEffect(() => {

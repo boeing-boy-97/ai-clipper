@@ -1,6 +1,7 @@
 import { buildApp } from "./app.js";
-import { env } from "./config/env.js";
-import { isSupabaseConfigured } from "./config/supabase.js";
+import { env, supabaseConfigDiagnostics } from "./config/env.js";
+import { isSupabaseConfigured, nonSecretSupabaseMeta } from "./config/supabase.js";
+import { evaluateReadiness } from "./services/readiness.js";
 import { logger } from "./utils/logger.js";
 import { runDueWorkflows } from "./services/automationService.js";
 import { runPublisherTick } from "./services/publisherService.js";
@@ -15,9 +16,45 @@ const server = app.listen(env.port, "0.0.0.0", () => {
       drive: env.driveDownloadEnabled,
       inProcessPublisher: env.inProcessPublisher,
       internalScheduler: env.internalSchedulerEnabled,
+      firebaseProjectId: env.firebaseProjectId,
+      firebaseProjectIdExplicit: env.firebaseProjectIdExplicit,
+      supabase: nonSecretSupabaseMeta(),
     },
     "API listening",
   );
+
+  for (const warning of supabaseConfigDiagnostics.warnings) {
+    logger.warn({ supabase: nonSecretSupabaseMeta() }, warning);
+  }
+
+  if (env.isProd && !env.firebaseProjectIdExplicit) {
+    logger.warn(
+      { firebaseProjectId: env.firebaseProjectId },
+      "FIREBASE_PROJECT_ID is not set explicitly; using built-in default project ID",
+    );
+  }
+
+  // Non-blocking startup dependency verification so Render deploy logs immediately
+  // show if Supabase rejects SUPABASE_SERVICE_ROLE_KEY or is unreachable.
+  if (isSupabaseConfigured) {
+    void evaluateReadiness()
+      .then(({ ready, checks }) => {
+        if (ready) {
+          logger.info({ supabase: nonSecretSupabaseMeta() }, "Startup readiness probe passed (DB + Auth Admin)");
+        } else {
+          logger.error(
+            { checks, supabase: nonSecretSupabaseMeta() },
+            "Startup readiness probe FAILED — authenticated requests will return 503 until Supabase credentials are fixed",
+          );
+        }
+      })
+      .catch((err: unknown) => {
+        logger.error(
+          { err: err instanceof Error ? err.message : String(err) },
+          "Startup readiness probe threw",
+        );
+      });
+  }
 });
 
 // Optional built-in scheduler loop for production deployments without an external cron or
