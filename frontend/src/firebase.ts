@@ -51,6 +51,15 @@ const firebaseConfig = resolveFirebaseConfig();
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+/**
+ * The resolved Firebase web API key. This is a PUBLIC key (it ships in the
+ * bundle regardless), so the auth service can pass it to the backend's
+ * `/diagnose/firebase` probe — the browser cannot call the Identity Toolkit
+ * API cross-origin, but the backend can, and returns the real cause behind
+ * `auth/internal-error`.
+ */
+export const firebaseApiKey: string = firebaseConfig.apiKey ?? "";
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });

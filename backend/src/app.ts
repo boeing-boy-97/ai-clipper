@@ -22,6 +22,7 @@ import { analyticsRoutes } from "./routes/analytics.routes.js";
 import { settingsRoutes } from "./routes/settings.routes.js";
 import { automationInternalRoutes, automationRoutes } from "./routes/automation.routes.js";
 import { adminRoutes } from "./routes/admin.routes.js";
+import { diagnoseRoutes } from "./routes/diagnose.routes.js";
 
 /** OAuth callbacks arrive as top-level browser redirects; they authenticate via state. */
 const socialCors = cors({ origin: true, credentials: true });
@@ -111,6 +112,9 @@ export function buildApp() {
 
   const api = express.Router();
   api.use("/youtube", youtubeRoutes); // public metadata endpoints
+  // Public Firebase Auth diagnostics — lets the frontend show the real cause of
+  // auth/internal-error (the client SDK hides the underlying Identity Toolkit reason).
+  api.use("/diagnose", diagnoseRoutes);
   api.use("/auth-check", authenticate, (req, res) => res.json({ success: true, user: req.user }));
   api.use("/projects", authenticate, projectRoutes);
   api.use("/sources", authenticate, sourceRoutes);
