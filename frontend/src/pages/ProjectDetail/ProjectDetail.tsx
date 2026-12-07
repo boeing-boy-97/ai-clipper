@@ -27,8 +27,10 @@ const STAGES = [
 ] as const;
 
 const STAGE_ALIASES: Record<string, string> = {
+  downloading: "importing",
   probing: "inspecting",
   analyzing: "detecting_moments",
+  detecting: "detecting_moments",
 };
 
 function normalizeStage(stage: string): string {
@@ -51,6 +53,34 @@ export default function ProjectDetail() {
   const [transcript, setTranscript] = useState<{ language: string; full_text: string; segments: { idx: number; start_seconds: number; end_seconds: number; text: string }[] } | null>(null);
   const [transcriptErr, setTranscriptErr] = useState<string | null>(null);
   const [publishClip, setPublishClip] = useState<Clip | null>(null);
+  const [jobActionBusy, setJobActionBusy] = useState<"retry" | "cancel" | null>(null);
+
+  async function handleRetryJob(targetJobId: string) {
+    setJobActionBusy("retry");
+    setErr(null);
+    try {
+      const updated = await api.retryJob(targetJobId);
+      setJobId(updated.id);
+      await refresh();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not retry this job");
+    } finally {
+      setJobActionBusy(null);
+    }
+  }
+
+  async function handleCancelJob(targetJobId: string) {
+    setJobActionBusy("cancel");
+    setErr(null);
+    try {
+      await api.cancelJob(targetJobId);
+      await refresh();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not cancel this job");
+    } finally {
+      setJobActionBusy(null);
+    }
+  }
 
   const refresh = useCallback(async () => {
     try {
@@ -130,7 +160,22 @@ export default function ProjectDetail() {
             ? "Queued"
             : "Processing";
         return (
-          <Card title={cardTitle} description={latest.message ?? undefined} className="mb-4">
+          <Card
+            title={cardTitle}
+            description={latest.message ?? undefined}
+            className="mb-4"
+            actions={
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={jobActionBusy !== null}
+                loading={jobActionBusy === "cancel"}
+                onClick={() => handleCancelJob(latest.id)}
+              >
+                Cancel run
+              </Button>
+            }
+          >
             <div className="progress">
               <div className="progress__bar" style={{ width: `${Math.max(2, latest.progress)}%` }} />
             </div>
@@ -159,12 +204,30 @@ export default function ProjectDetail() {
         );
       })()}
 
-      {latest?.status === "failed" && (
-        <Card title="Processing failed" className="mb-4">
-          <p className="text-sm" style={{ color: "var(--danger)" }}>
-            {latest.error_message ?? "Unknown error"}{latest.error_code ? ` (${latest.error_code})` : ""}
-          </p>
-          <p className="hint mt-2">Fix the issue at the source and start a new run from this project.</p>
+      {(latest?.status === "failed" || latest?.status === "cancelled") && (
+        <Card
+          title={latest.status === "cancelled" ? "Processing cancelled" : "Processing failed"}
+          className="mb-4"
+          actions={
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={jobActionBusy !== null}
+              loading={jobActionBusy === "retry"}
+              onClick={() => handleRetryJob(latest.id)}
+            >
+              Retry run
+            </Button>
+          }
+        >
+          {latest.status === "failed" ? (
+            <p className="text-sm" style={{ color: "var(--danger)" }}>
+              {latest.error_message ?? "Unknown error"}{latest.error_code ? ` (${latest.error_code})` : ""}
+            </p>
+          ) : (
+            <p className="text-sm text-secondary">This processing run was cancelled before completion.</p>
+          )}
+          <p className="hint mt-2">Retry resets this job back to the queue with fresh attempts once any source issue is resolved.</p>
         </Card>
       )}
 
@@ -208,9 +271,14 @@ export default function ProjectDetail() {
                     <Button size="sm" variant="primary" disabled={clip.status !== "completed"} onClick={() => setPublishClip(clip)}>Publish</Button>
                     <Button size="sm" variant="ghost" disabled={clip.status !== "completed"}
                       onClick={async () => {
-                        const { url, filename } = await api.downloadClip(clip.id);
-                        const a = document.createElement("a");
-                        a.href = url; a.download = filename ?? "clip.mp4"; document.body.appendChild(a); a.click(); a.remove();
+                        try {
+                          setErr(null);
+                          const { url, filename } = await api.downloadClip(clip.id);
+                          const a = document.createElement("a");
+                          a.href = url; a.download = filename ?? "clip.mp4"; document.body.appendChild(a); a.click(); a.remove();
+                        } catch (e) {
+                          setErr(e instanceof Error ? e.message : "Could not generate download link");
+                        }
                       }}>
                       Download
                     </Button>

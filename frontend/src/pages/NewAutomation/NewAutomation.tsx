@@ -443,6 +443,10 @@ export default function NewAutomation() {
                 <select id="caption-style" className="select" value={settings.caption_style}
                   onChange={(e) => setSettings({ ...settings, caption_style: e.target.value as ClipSettings["caption_style"] })}>
                   <option value="bold_keyword">Bold keyword</option>
+                  <option value="word_pop">Word pop (karaoke)</option>
+                  <option value="hormozi">Hormozi bold</option>
+                  <option value="pill">Pill highlight</option>
+                  <option value="one_word">One word punch</option>
                   <option value="clean">Clean</option>
                   <option value="minimal">Minimal</option>
                   <option value="large_social">Large social</option>
@@ -456,6 +460,26 @@ export default function NewAutomation() {
                   <option value="hi">Hindi</option>
                   <option value="es">Spanish</option>
                   <option value="pt">Portuguese</option>
+                </select>
+              </Field>
+            </div>
+
+            <div className="grid grid--2">
+              <Field label="Vertical framing layout" htmlFor="layout-mode" hint="How widescreen 16:9 footage is adapted to vertical 9:16.">
+                <select id="layout-mode" className="select" value={settings.layout_mode ?? "crop"}
+                  onChange={(e) => setSettings({ ...settings, layout_mode: e.target.value as ClipSettings["layout_mode"] })}>
+                  <option value="crop">Center / face-aware crop (fill)</option>
+                  <option value="auto">Auto (single vs dual speaker)</option>
+                  <option value="blur_bg">Blurred background (fit inside 9:16)</option>
+                  <option value="split">Dual-speaker split screen</option>
+                  <option value="fit">Letterbox fit (no crop)</option>
+                </select>
+              </Field>
+              <Field label="Opening hook banner" htmlFor="hook-overlay" hint="Burn the detected opening hook line over the first 3 seconds.">
+                <select id="hook-overlay" className="select" value={settings.hook_overlay ? "on" : "off"}
+                  onChange={(e) => setSettings({ ...settings, hook_overlay: e.target.value === "on" })}>
+                  <option value="off">Off</option>
+                  <option value="on">Show AI hook banner (3s)</option>
                 </select>
               </Field>
             </div>

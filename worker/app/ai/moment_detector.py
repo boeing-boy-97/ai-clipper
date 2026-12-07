@@ -58,9 +58,19 @@ def detect_moments(*, segments: list[dict], duration: float, settings: dict,
                 raise
             continue
         for c in (payload.get("candidates") or []):
-            if isinstance(c, dict):
-                c["_window"] = [ws, we]
-                all_candidates.append(c)
+            if not isinstance(c, dict):
+                continue
+            try:
+                cs = float(c.get("start_seconds", c.get("start", -1)))
+                ce = float(c.get("end_seconds", c.get("end", -1)))
+            except (TypeError, ValueError):
+                continue
+            # Reject cross-window hallucinated timestamps outside this window's context band
+            if ce <= cs or cs < ws - 25.0 or ce > we + 25.0:
+                log.debug("dropped out-of-window candidate [%.1f-%.1f] for window [%.1f-%.1f]", cs, ce, ws, we)
+                continue
+            c["_window"] = [ws, we]
+            all_candidates.append(c)
         if on_progress:
             on_progress(i + 1, len(windows))
 

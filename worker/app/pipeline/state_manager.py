@@ -2,15 +2,30 @@
 from __future__ import annotations
 
 import logging
-from typing import Dict
+import threading
+from typing import Callable, Dict
 
 from app.database.repository import repository
 
 log = logging.getLogger(__name__)
+_tls = threading.local()
 
 
 class StageCancelled(RuntimeError):
-    """Raised when the user cancels a running job."""
+    """Raised when the user cancels a running job or its lease is lost."""
+
+
+class JobTimeoutError(RuntimeError):
+    """Raised when a job exceeds CONFIG.job_timeout_seconds."""
+
+
+def set_abort_check(fn: Callable[[], str | None] | None) -> None:
+    """Register a thread-local abort callback checked at every stage transition.
+
+    Returning `"lease_lost"` raises `StageCancelled`; returning `"timeout"` raises
+    `JobTimeoutError`; returning `None` allows processing to continue.
+    """
+    _tls.abort_check = fn
 
 
 # Alias for readability.
@@ -68,6 +83,15 @@ class StateManager:
         self.last_progress = int(job.get("progress") or 0)
 
     def check_cancelled(self) -> None:
+        abort_fn = getattr(_tls, "abort_check", None)
+        if abort_fn is not None:
+            reason = abort_fn()
+            if reason == "lease_lost":
+                log.warning("job lease lost job_id=%s stage=%s — aborting", self.job_id, self.current_stage)
+                raise StageCancelled("Job lease lost (cancelled or reclaimed by another worker)")
+            if reason == "timeout":
+                log.error("job timed out job_id=%s stage=%s — aborting", self.job_id, self.current_stage)
+                raise JobTimeoutError("Job exceeded maximum processing timeout")
         if repository.cancelled(self.job_id):
             log.info("job cancelled job_id=%s stage=%s", self.job_id, self.current_stage)
             raise StageCancelled("Cancelled by user")

@@ -17,6 +17,8 @@ def validate_output(
     expected_duration: float,
     tolerance: float = 1.5,
     require_audio: bool = False,
+    srt_path: Path | None = None,
+    require_captions: bool = False,
 ) -> dict:
     if not path.exists():
         raise MediaError("Rendered file does not exist")
@@ -28,6 +30,13 @@ def validate_output(
         raise MediaError(
             f"Wrong dimensions: got {info.width}x{info.height}, expected {expected_width}x{expected_height}"
         )
+    if expected_height > 0 and info.height > 0:
+        expected_ratio = expected_width / expected_height
+        actual_ratio = info.width / info.height
+        if abs(actual_ratio - expected_ratio) > 0.03:
+            raise MediaError(
+                f"Wrong aspect ratio: got {actual_ratio:.3f}, expected {expected_ratio:.3f}"
+            )
     if abs(info.duration_seconds - expected_duration) > tolerance:
         raise MediaError(
             f"Wrong duration: got {info.duration_seconds}s, expected ~{expected_duration}s"
@@ -36,6 +45,11 @@ def validate_output(
         raise MediaError("Rendered clip is too short")
     if not info.video_codec:
         raise MediaError("Rendered clip is missing a valid video stream")
+    fps = getattr(info, "frame_rate", None)
+    if fps is not None and fps <= 0:
+        raise MediaError("Rendered clip has invalid frame rate (0 fps)")
     if require_audio and not info.has_audio:
         raise MediaError("Rendered clip lost its audio stream")
+    if require_captions and (srt_path is None or not srt_path.exists() or srt_path.stat().st_size == 0):
+        raise MediaError("Rendered clip is missing requested subtitle file")
     return info.as_dict()

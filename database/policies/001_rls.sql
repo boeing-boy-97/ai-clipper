@@ -138,6 +138,20 @@ drop policy if exists ac_jobs_update on public.ac_jobs;
 drop policy if exists ac_jobs_delete on public.ac_jobs;
 create policy ac_jobs_delete on public.ac_jobs for delete using (auth.uid() = user_id);
 
+-- ── developer api keys & webhooks (mirrors migration 013) ──────────────────
+alter table if exists public.ac_api_keys enable row level security;
+alter table if exists public.ac_webhooks enable row level security;
+alter table if exists public.ac_webhook_deliveries enable row level security;
+drop policy if exists ac_api_keys_own on public.ac_api_keys;
+create policy ac_api_keys_own on public.ac_api_keys
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists ac_webhooks_own on public.ac_webhooks;
+create policy ac_webhooks_own on public.ac_webhooks
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists ac_webhook_deliveries_own on public.ac_webhook_deliveries;
+create policy ac_webhook_deliveries_own on public.ac_webhook_deliveries
+  for select using (auth.uid() = user_id);
+
 -- ── storage ────────────────────────────────────────────────────────────────
 -- Objects live under users/<uid>/... and only that user may touch them.
 drop policy if exists ac_media_rw on storage.objects;

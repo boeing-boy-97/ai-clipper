@@ -4,6 +4,7 @@ import { env } from "../config/env.js";
 import { getAdapter } from "../publishing/adapters/index.js";
 import { getAccessToken, markNeedsReconnect } from "./oauthService.js";
 import { storage } from "./storageService.js";
+import { dispatchWebhookEvent } from "./webhookService.js";
 import { logger } from "../utils/logger.js";
 import { serverError } from "../utils/errors.js";
 
@@ -163,6 +164,15 @@ export async function processJob(jobId: string) {
         errorCode: result.errorCode, errorMessage: result.errorMessage,
       });
       if (result.errorCode === "token_invalid") await markNeedsReconnect(account.id, "Platform rejected the token");
+      if (!retry && job.user_id) {
+        void dispatchWebhookEvent(job.user_id, "publish.failed", {
+          publishing_job_id: job.id,
+          clip_id: job.clip_id,
+          platform: job.platform,
+          error_code: result.errorCode ?? "publish_failed",
+          error_message: (result.errorMessage ?? "").slice(0, 300),
+        }).catch(() => undefined);
+      }
       return { ok: false, error: result.errorCode };
     }
 
@@ -202,6 +212,15 @@ export async function processJob(jobId: string) {
       jobId: job.id,
     });
     logger.info({ jobId: job.id, platform: job.platform }, "published");
+    if (job.user_id) {
+      void dispatchWebhookEvent(job.user_id, "publish.completed", {
+        publishing_job_id: job.id,
+        clip_id: job.clip_id,
+        platform: job.platform,
+        external_post_id: result.externalPostId ?? null,
+        external_post_url: result.externalPostUrl ?? null,
+      }).catch(() => undefined);
+    }
     return { ok: true, url: result.externalPostUrl };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
@@ -224,6 +243,15 @@ export async function processJob(jobId: string) {
       dedupeKey: `job:${job.id}:failed`,
       jobId: job.id,
     });
+    if (job.user_id) {
+      void dispatchWebhookEvent(job.user_id, "publish.failed", {
+        publishing_job_id: job.id,
+        clip_id: job.clip_id,
+        platform: job.platform,
+        error_code: isFatal ? message.toLowerCase() : "publish_exception",
+        error_message: message.slice(0, 300),
+      }).catch(() => undefined);
+    }
     return { ok: false, error: message };
   }
 }
