@@ -48,6 +48,11 @@ export const youtubeSourceSchema = z.object({
   url: z.string().min(5).max(2048),
 });
 
+export const driveSourceSchema = z.object({
+  project_id: z.string().uuid(),
+  url: z.string().min(5).max(2048),
+});
+
 export const processSchema = z.object({
   source_id: z.string().uuid(),
   settings: settingsPatchSchema.optional(),

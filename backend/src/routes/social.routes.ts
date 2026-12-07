@@ -83,6 +83,73 @@ socialCallbackRoutes.get("/youtube/callback", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+socialRoutes.get("/google-drive/connect", async (req, res, next) => {
+  try {
+    const cfg = await getOauthAppConfig("google_drive");
+    if (!cfg) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: "oauth_not_configured",
+          message: "Google Drive OAuth is not configured. An owner must add Google Drive OAuth credentials in API Integrations.",
+        },
+      });
+    }
+    const state = await createOAuthState(req.user!.id, "google_drive");
+    const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+    url.searchParams.set("client_id", cfg.clientId);
+    url.searchParams.set("redirect_uri", cfg.redirectUri);
+    url.searchParams.set("response_type", "code");
+    url.searchParams.set("access_type", "offline");      // needed for a refresh token
+    url.searchParams.set("prompt", "consent");
+    url.searchParams.set("include_granted_scopes", "true");
+    url.searchParams.set("state", state);
+    url.searchParams.set("scope", cfg.scopes.join(" "));
+    await audit(req, "social.connect.started", { type: "social", id: "google_drive" });
+    res.json({ success: true, data: { authorize_url: url.toString() } });
+  } catch (e) { next(e); }
+});
+
+socialCallbackRoutes.get("/google-drive/callback", async (req, res, next) => {
+  try {
+    const code = String(req.query.code ?? "");
+    const state = String(req.query.state ?? "");
+    if (!code || !state) throw badRequest("Missing OAuth code or state");
+    const userId = await consumeOAuthState(state, "google_drive");
+    const cfg = await getOauthAppConfig("google_drive");
+    if (!cfg) throw badRequest("Google Drive OAuth is not configured");
+
+    const tokens = await exchangeGoogleCode(code, cfg);
+
+    // Verify the grant actually has drive.readonly by reading about.me (cheap call
+    // that requires the granted scope). If it fails, the user didn't grant Drive
+    // access and the connection is meaningless.
+    const meRes = await fetch("https://www.googleapis.com/drive/v3/about?fields=user", {
+      headers: { Authorization: `Bearer ${tokens.access_token}` },
+    });
+    if (!meRes.ok) {
+      throw badRequest("Google Drive scope was not granted. Reconnect and grant drive.readonly access.");
+    }
+
+    // The external account id is the user's Drive-visible identity (email).
+    const meJson = (await meRes.json()) as { user?: { emailAddress?: string } };
+    const externalId = meJson.user?.emailAddress ?? `drive-${userId.slice(0, 8)}`;
+
+    const account = await upsertAccount({
+      userId,
+      platform: "google_drive",
+      externalAccountId: externalId,
+      displayName: externalId,
+      accountType: "drive",
+      scopes: (tokens.scope ?? "").split(" ").filter(Boolean),
+    });
+    await saveTokens(account.id, tokens);
+    await audit({ ...req, user: { id: userId } } as typeof req, "social.connected", { type: "social", id: account.id }, { platform: "google_drive" });
+
+    res.redirect(`${env.frontendUrl}/social-accounts?connected=google_drive&account=${account.id}`);
+  } catch (e) { next(e); }
+});
+
 socialRoutes.get("/instagram/connect", async (req, res, next) => {
   try {
     const cfg = await getOauthAppConfig("instagram");

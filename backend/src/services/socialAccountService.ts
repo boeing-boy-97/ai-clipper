@@ -22,7 +22,7 @@ export async function assertAccountOwner(accountId: string, userId: string) {
 
 export async function upsertAccount(input: {
   userId: string;
-  platform: "youtube" | "instagram";
+  platform: "youtube" | "instagram" | "google_drive";
   externalAccountId: string;
   displayName?: string | null;
   username?: string | null;

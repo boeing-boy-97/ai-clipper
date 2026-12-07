@@ -25,7 +25,7 @@ export async function consumeOAuthState(state: string, platform: string) {
   return data.user_id as string;
 }
 
-export async function getOauthAppConfig(provider: "youtube" | "instagram") {
+export async function getOauthAppConfig(provider: "youtube" | "instagram" | "google_drive") {
   const { data } = await supabaseAdmin
     .from("ac_oauth_app_configs").select("*").eq("provider", provider).eq("enabled", true).maybeSingle();
   if (data) {
@@ -44,6 +44,16 @@ export async function getOauthAppConfig(provider: "youtube" | "instagram") {
       clientSecret: env.youtubeOauth.clientSecret,
       redirectUri: env.youtubeOauth.redirectUri || `${env.apiPublicUrl}/api/v1/social/youtube/callback`,
       scopes: ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"],
+      status: "development",
+    };
+  }
+  if (provider === "google_drive" && env.googleDriveOauth.clientId) {
+    return {
+      clientId: env.googleDriveOauth.clientId,
+      clientSecret: env.googleDriveOauth.clientSecret,
+      redirectUri: env.googleDriveOauth.redirectUri || `${env.apiPublicUrl}/api/v1/social/google-drive/callback`,
+      // drive.readonly is the minimal scope to import a user's Drive media.
+      scopes: ["https://www.googleapis.com/auth/drive.readonly"],
       status: "development",
     };
   }
@@ -139,11 +149,13 @@ export async function getAccessToken(socialAccountId: string): Promise<string> {
 
   const { data: account } = await supabaseAdmin
     .from("ac_social_accounts").select("platform").eq("id", socialAccountId).single();
-  const cfg = await getOauthAppConfig(account!.platform === "youtube" ? "youtube" : "instagram");
+  const platform = account!.platform;
+  const cfg = await getOauthAppConfig(platform === "instagram" ? "instagram" : platform);
   if (!cfg) throw badRequest("OAuth app is not configured");
 
   const refreshToken = decryptSecret(row.encrypted_refresh_token);
-  if (account!.platform === "youtube") {
+  // google_drive and youtube both refresh through the Google token endpoint.
+  if (platform === "youtube" || platform === "google_drive") {
     const fresh = await refreshGoogleToken(refreshToken, cfg);
     await saveTokens(socialAccountId, { access_token: fresh.access_token, expires_in: fresh.expires_in });
     return fresh.access_token;

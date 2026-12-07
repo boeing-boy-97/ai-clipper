@@ -38,8 +38,22 @@ class Adapter:
     requires_public_url = False
     requires_professional_account = False
 
-    def publish(self, ctx: PublishContext) -> PublishResult:  # pragma: no cover
-        raise NotImplementedError
+    def publish(self, ctx: PublishContext) -> PublishResult:
+        # The base Adapter is an abstract contract, not a concrete publisher. The
+        # registry only instantiates the concrete platform adapters (youtube,
+        # instagram), so this path is never hit in normal operation. Returning a
+        # structured error instead of raising keeps a misconfigured or missing
+        # adapter from crashing the worker's publish loop: the worker already
+        # handles result.ok is False with its retry/fail accounting.
+        return PublishResult(
+            ok=False,
+            retryable=False,
+            error_code="not_implemented",
+            error_message=(
+                "No publish implementation for platform '%s'. "
+                "Register a concrete adapter in app.adapters.registry." % self.platform
+            ),
+        )
 
     def fetch_metrics(self, ctx: PublishContext, external_post_id: str) -> dict:
         return {}

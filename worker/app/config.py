@@ -71,6 +71,11 @@ class Config:
     # downloads media while the API reports the feature as disabled.
     youtube_download_enabled: bool = _bool("YOUTUBE_DOWNLOAD_ENABLED", False)
     youtube_max_height: int = int(os.getenv("YOUTUBE_MAX_HEIGHT", "1080"))
+    # Google Drive ingestion. Opt-in on BOTH sides: the backend refuses to advertise
+    # Drive import unless DRIVE_DOWNLOAD_ENABLED=true (env.ts defaults to false), and
+    # this worker must use the same default so an unconfigured deployment never
+    # downloads Drive media while the API reports the feature as disabled.
+    drive_download_enabled: bool = _bool("DRIVE_DOWNLOAD_ENABLED", False)
     # tempfile.gettempdir() maps to /tmp in Linux containers and a writable
     # Temp directory on Windows.  A hard-coded /tmp becomes an unwritable
     # \\tmp path on Windows before the worker can even start.

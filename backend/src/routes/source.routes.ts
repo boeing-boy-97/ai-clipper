@@ -6,7 +6,8 @@ import { storage, assertUploadAllowed } from "../services/storageService.js";
 import { assertProjectOwner } from "../services/projectService.js";
 import { createProcessJob } from "../services/jobService.js";
 import { fetchYoutubeMetadata } from "../services/youtubeService.js";
-import { uploadUrlSchema, completeUploadSchema, youtubeSourceSchema, settingsPatchSchema } from "../validators/schemas.js";
+import { fetchDriveMetadata } from "../services/driveService.js";
+import { uploadUrlSchema, completeUploadSchema, youtubeSourceSchema, driveSourceSchema, settingsPatchSchema } from "../validators/schemas.js";
 import { env } from "../config/env.js";
 import { badRequest, conflict, forbidden, notFound, serverError } from "../utils/errors.js";
 import { rateLimit } from "../middleware/rateLimit.js";
@@ -123,6 +124,54 @@ sourceRoutes.get("/:id", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-// NOTE: Google Drive import is not implemented. It needs a Google OAuth grant with
-// drive.readonly, which the YouTube publish grant does not provide, so there is no
-// endpoint here — the UI offers direct upload and YouTube import only.
+// Google Drive import — FULLY AUTOMATED PATH, mirroring the YouTube route.
+// Drive files are private by default, so this requires a drive.readonly OAuth
+// grant distinct from the YouTube publish grant: the user connects a Google
+// account with drive.readonly (see /social/google-drive/connect) before they
+// can import. The worker then downloads the bytes via the Drive API v3.
+sourceRoutes.post("/drive", rateLimit({ windowMs: 60_000, max: 20 }), async (req, res, next) => {
+  try {
+    if (!env.driveDownloadEnabled) throw conflict("Google Drive import is disabled on this deployment");
+    const body = driveSourceSchema.extend({
+      rights_confirmed: z.literal(true, { error: "You must confirm you have rights to this media" }),
+      settings: settingsPatchSchema.optional(),
+      auto_start: z.boolean().default(true),
+    }).parse(req.body);
+
+    const project = await assertProjectOwner(body.project_id, req.user!.id);
+    const { meta } = await fetchDriveMetadata(body.url, req.user!.id);
+
+    const { data: source, error } = await supabaseAdmin.from("ac_media_sources").insert({
+      project_id: project.id, user_id: req.user!.id, provider: "drive",
+      external_file_id: meta.file_id, original_filename: `${meta.file_id}.mp4`,
+      mime_type: meta.mime_type ?? "video/mp4",
+      size_bytes: meta.size_bytes,
+      authorization_status: "verified",
+      // Like YouTube, the worker performs the import, so the source is "ready" as
+      // soon as the link is validated + rights attested. The worker downloads the
+      // bytes and lands them in storage before processing.
+      import_status: "ready",
+    }).select("*").single();
+    if (error) throw serverError(error.message);
+
+    await supabaseAdmin.from("ac_projects").update({
+      status: "processing", drive_url: body.url, drive_file_id: meta.file_id, drive_title: meta.title,
+    }).eq("id", project.id);
+
+    if (!body.auto_start) {
+      return res.status(201).json({ success: true, data: { source, metadata: meta, job_id: null } });
+    }
+
+    const { job } = await createProcessJob({
+      userId: req.user!.id, projectId: project.id, sourceId: source.id,
+      settings: body.settings ?? {},
+    });
+    await supabaseAdmin.from("ac_media_sources").update({ import_status: "importing" }).eq("id", source.id);
+
+    res.status(202).json({
+      success: true,
+      data: { source, metadata: meta, job_id: job.id, status: job.status },
+      message: "Drive import started. Clips will appear in your dashboard automatically.",
+    });
+  } catch (e) { next(e); }
+});
