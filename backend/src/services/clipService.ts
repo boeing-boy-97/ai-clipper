@@ -6,7 +6,9 @@ import { notFound, forbidden, serverError, badRequest } from "../utils/errors.js
 const STYLE_KEYS = [
   "caption_font", "caption_size", "caption_color", "caption_background",
   "keyword_highlight_color", "caption_position", "crop_bias",
-  "layout_mode", "auto_reframe", "hook_text", "hook_duration", "edit_segments",
+  "layout_mode", "speaker_corner", "auto_reframe", "hook_text", "hook_duration", "edit_segments",
+  "punch_in", "punch_in_zoom", "color_grade", "fade_edges", "source_subtitle_trim",
+  "audio_normalize", "target_lufs", "watermark_text", "watermark_position",
 ] as const;
 
 export function splitStyleFields(patch: Record<string, unknown>) {

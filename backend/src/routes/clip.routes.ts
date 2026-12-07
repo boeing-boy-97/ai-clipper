@@ -3,6 +3,7 @@ import { z } from "zod";
 import { clipPatchSchema, renderSchema } from "../validators/schemas.js";
 import { deleteClip, getClip, getDownloadUrl, listUserClips, updateClip } from "../services/clipService.js";
 import { createRenderJob } from "../services/jobService.js";
+import { formatCaptions, rebaseCuesForClip, type CaptionFormat } from "../services/captionExportService.js";
 import { rateLimit } from "../middleware/rateLimit.js";
 
 export const clipRoutes = Router();
@@ -46,6 +47,25 @@ clipRoutes.post("/:id/render", rateLimit({ windowMs: 60_000, max: 20 }), async (
 
 clipRoutes.get("/:id/download", async (req, res, next) => {
   try { res.json({ success: true, data: await getDownloadUrl(req.params.id, req.user!.id) }); } catch (e) { next(e); }
+});
+
+/** Export clip-rebased captions in `srt`, `vtt`, `txt`, or word-timestamped `json`. */
+clipRoutes.get("/:id/captions", async (req, res, next) => {
+  try {
+    const fmt = z.enum(["srt", "vtt", "txt", "json"]).default("srt").parse(req.query.format ?? "srt");
+    const clip = await getClip(req.params.id, req.user!.id);
+    const cues = rebaseCuesForClip(
+      (clip.segments ?? []) as Array<{ start_seconds: number; end_seconds: number; text: string; words?: null }>,
+      Number(clip.start_seconds ?? 0),
+      Number(clip.end_seconds ?? 0),
+      clip.caption_text,
+    );
+    const out = formatCaptions(cues, fmt as CaptionFormat, { clipId: clip.id, title: clip.title });
+    const safeName = (clip.title || "clip").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 60) || "clip";
+    res.setHeader("Content-Type", out.contentType);
+    res.setHeader("Content-Disposition", `attachment; filename="${safeName}.${out.extension}"`);
+    res.send(out.body);
+  } catch (e) { next(e); }
 });
 
 clipRoutes.delete("/:id", async (req, res, next) => {

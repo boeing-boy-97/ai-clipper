@@ -1,0 +1,93 @@
+{
+  "name": "ClipForgeAI Content Machine (Webhook -> Export -> Schedule Week)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "clipforge-webhook",
+        "responseMode": "onReceived"
+      },
+      "id": "webhook-trigger",
+      "name": "ClipForgeAI Webhook (job.completed)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.body.event }}",
+              "value2": "job.completed"
+            }
+          ]
+        }
+      },
+      "id": "filter-completed",
+      "name": "Only job.completed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.CLIPFORGE_API_URL + '/api/v1/projects/' + $json.body.data.project_id + '/clips/export' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.CLIPFORGE_API_KEY }}"
+            }
+          ]
+        }
+      },
+      "id": "fetch-export",
+      "name": "Fetch Signed Clip Manifest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [740, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CLIPFORGE_API_URL + '/api/v1/studio/titles' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.CLIPFORGE_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ project_id: $node['ClipForgeAI Webhook (job.completed)'].json.body.data.project_id }) }}"
+      },
+      "id": "generate-titles",
+      "name": "Generate 10 YouTube Titles",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [740, 400]
+    }
+  ],
+  "connections": {
+    "ClipForgeAI Webhook (job.completed)": {
+      "main": [[{ "node": "Only job.completed", "type": "main", "index": 0 }]]
+    },
+    "Only job.completed": {
+      "main": [
+        [
+          { "node": "Fetch Signed Clip Manifest", "type": "main", "index": 0 },
+          { "node": "Generate 10 YouTube Titles", "type": "main", "index": 0 }
+        ]
+      ]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "meta": {
+    "note": "Set CLIPFORGE_API_URL and CLIPFORGE_API_KEY (cf_live_...) in n8n environment variables. Always verify the x-clipforge-signature HMAC-SHA256 header before automating public posts."
+  }
+}

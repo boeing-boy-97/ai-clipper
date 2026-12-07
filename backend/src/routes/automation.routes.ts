@@ -7,6 +7,7 @@ import {
 import { serviceAuth, serviceRateLimit, requireScope } from "../middleware/serviceAuth.js";
 import { audit } from "../utils/audit.js";
 import { rateLimit } from "../middleware/rateLimit.js";
+import { CAPTION_STYLES, LAYOUT_MODES, COLOR_GRADES } from "../validators/schemas.js";
 
 export const automationRoutes = Router();
 
@@ -16,7 +17,11 @@ const settingsSchema = z.object({
   max_duration: z.number().min(20).max(180).optional(),
   aspect_ratio: z.enum(["9:16", "1:1", "16:9"]).optional(),
   captions: z.boolean().optional(),
-  caption_style: z.enum(["clean", "bold_keyword", "minimal", "large_social"]).optional(),
+  caption_style: z.enum(CAPTION_STYLES).optional(),
+  layout_mode: z.enum(LAYOUT_MODES).optional(),
+  hook_overlay: z.boolean().optional(),
+  punch_in: z.boolean().optional(),
+  color_grade: z.enum(COLOR_GRADES).optional(),
   language: z.string().max(16).optional(),
   content_type: z.string().max(32).optional(),
   keywords: z.array(z.string().max(60)).max(20).optional(),

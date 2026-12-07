@@ -30,14 +30,16 @@ PRESETS = {
     "bold_keyword":  ("DejaVu Sans", 66, "&H00FFFFFF", 4, 1, 2, 190),
     "minimal":       ("DejaVu Sans", 48, "&H00F0F0F0", 2, 0, 2, 140),
     "large_social":  ("DejaVu Sans", 78, "&H00FFFFFF", 6, 1, 2, 230),
-    # OpenShorts-inspired active-word presets
+    # OpenShorts-inspired active-word & editorial presets
     "word_pop":      ("DejaVu Sans", 70, "&H00FFFFFF", 5, 1, 2, 220),
     "hormozi":       ("DejaVu Sans", 76, "&H00FFFFFF", 6, 1, 2, 240),
     "pill":          ("DejaVu Sans", 62, "&H00FFFFFF", 2, 1, 2, 200),
     "one_word":      ("DejaVu Sans", 88, "&H00FFFFFF", 6, 1, 5, 0),
+    "lime":          ("DejaVu Sans", 72, "&H00FFFFFF", 5, 1, 2, 220),
+    "cinema_serif":  ("DejaVu Serif", 60, "&H00F8F4EC", 3, 1, 2, 185),
 }
 
-WORD_LEVEL_STYLES = frozenset({"word_pop", "hormozi", "pill", "one_word"})
+WORD_LEVEL_STYLES = frozenset({"word_pop", "hormozi", "pill", "one_word", "lime"})
 SAFE_CAPTION_STYLES = frozenset(PRESETS.keys())
 
 # Fonts we know are present in the worker image. Anything else falls back to DejaVu Sans
@@ -45,12 +47,16 @@ SAFE_CAPTION_STYLES = frozenset(PRESETS.keys())
 ALLOWED_FONTS = {
     "inter": "DejaVu Sans",
     "dejavu sans": "DejaVu Sans",
+    "dejavu serif": "DejaVu Serif",
+    "noto serif": "DejaVu Serif",
+    "georgia": "DejaVu Serif",
     "roboto": "DejaVu Sans",
     "montserrat": "DejaVu Sans",
+    "anton": "DejaVu Sans",
     "system": "DejaVu Sans",
 }
 
-SAFE_POSITIONS = {"bottom", "middle", "top"}
+SAFE_POSITIONS = {"bottom", "middle", "top", "seam"}
 _HEX6 = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
@@ -287,8 +293,8 @@ def _build_word_level_events(
     highlight: str,
 ) -> list[str]:
     """Emit crisp per-word active-highlight Dialogue lines (OpenShorts style)."""
-    chunk_size = 1 if style == "one_word" else (3 if style == "hormozi" else 4)
-    uppercase = style in {"hormozi", "one_word"}
+    chunk_size = 1 if style == "one_word" else (3 if style in {"hormozi", "lime"} else 4)
+    uppercase = style in {"hormozi", "one_word", "lime"}
     all_words: list[dict] = []
     for cue in cues:
         words = cue.get("words") or _synthesize_words(cue.get("text") or "", cue["start"], cue["end"])
@@ -312,7 +318,7 @@ def _build_word_level_events(
                 rendered_tokens: list[str] = []
                 for j, item in enumerate(group):
                     if j == active_idx:
-                        pop = "\\fscx106\\fscy106" if style == "hormozi" else ""
+                        pop = "\\fscx107\\fscy107" if style in {"hormozi", "lime"} else ""
                         rendered_tokens.append(
                             f"{{\\c{highlight}&{pop}}}{item['word']}{{\\c{primary}&\\fscx100\\fscy100}}"
                         )
@@ -340,8 +346,11 @@ def write_ass(
     position: str = "bottom",
     hook_text: str | None = None,
     hook_duration: float = 3.5,
+    watermark_text: str | None = None,
+    watermark_position: str = "top_right",
+    clip_duration: float | None = None,
 ) -> Path:
-    """Write a styled ASS subtitle file with optional active-word timing and hook overlay."""
+    """Write a styled ASS subtitle file with active-word timing, hook banner & optional watermark."""
     preset_font, preset_size, preset_primary, outline, bold, preset_align, margin_v = PRESETS.get(
         style, PRESETS["bold_keyword"]
     )
@@ -349,7 +358,12 @@ def write_ass(
     size = max(24, int((font_size or preset_size) * scale))
     font_name = resolve_font(font or preset_font)
     primary = hex_to_ass(text_color, preset_primary) if text_color else preset_primary
-    default_hi = "&H0000F5FF" if style in {"hormozi", "word_pop"} else "&H0000FFFF"
+    if style == "lime":
+        default_hi = "&H0000FFAA"  # bright neon lime-green in ASS BGR
+    elif style in {"hormozi", "word_pop"}:
+        default_hi = "&H0000F5FF"
+    else:
+        default_hi = "&H0000FFFF"
     highlight = hex_to_ass(highlight_color, default_hi) if highlight_color else default_hi
 
     pos = position if position in SAFE_POSITIONS else "bottom"
@@ -357,14 +371,19 @@ def write_ass(
         align = preset_align
         margin_v_px = 0
     else:
-        align = {"bottom": 2, "middle": 5, "top": 8}[pos]
-        margin_v_px = {"bottom": int(margin_v * scale), "middle": 0, "top": int(120 * scale)}[pos]
+        align = {"bottom": 2, "middle": 5, "seam": 5, "top": 8}[pos]
+        margin_v_px = {"bottom": int(margin_v * scale), "middle": 0, "seam": 0, "top": int(120 * scale)}[pos]
 
     use_box = bool(background or style == "pill")
     border_style = 3 if use_box else 1
     back_colour = "&H9A000000" if style == "pill" else "&H80000000"
     hook_size = max(26, int(52 * scale))
     hook_margin_v = max(24, int(115 * scale))
+    wm_size = max(18, int(28 * scale))
+    wm_align = {"top_left": 7, "top_right": 9, "bottom_left": 1, "bottom_right": 3}.get(
+        (watermark_position or "top_right").strip().lower(), 9
+    )
+    wm_margin = max(18, int(44 * scale))
 
     header = f"""[Script Info]
 ScriptType: v4.00+
@@ -377,11 +396,23 @@ ScaledBorderAndShadow: yes
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Default,{font_name},{size},{primary},&H00FFFFFF,&H00000000,{back_colour},{bold},0,0,0,100,100,0,0,{border_style},{outline if not use_box else 10 if style == 'pill' else 1},1,{align},80,80,{margin_v_px},1
 Style: Hook,{font_name},{hook_size},&H00FFFFFF,&H00FFFFFF,&H00121212,&HCC121212,1,0,0,0,100,100,0,0,3,14,0,8,72,72,{hook_margin_v},1
+Style: Watermark,DejaVu Sans,{wm_size},&H66FFFFFF,&H66FFFFFF,&H99000000,&H00000000,1,0,0,0,100,100,0.6,0,1,2,0,{wm_align},{wm_margin},{wm_margin},{wm_margin},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = [header]
+
+    # Optional non-destructive corner brand watermark (ASS-rendered for universal FFmpeg support)
+    clean_wm = " ".join((watermark_text or "").split()).strip()[:48]
+    if clean_wm:
+        end_t = float(clip_duration or 0.0)
+        if end_t <= 0 and cues:
+            end_t = max(float(c.get("end") or 0.0) for c in cues)
+        end_t = max(end_t, 3600.0) if end_t <= 0 else end_t
+        lines.append(
+            f"Dialogue: 2,{_fmt_ass(0.0)},{_fmt_ass(end_t)},Watermark,,0,0,0,,{_escape_ass_text(clean_wm)}"
+        )
 
     # Optional hook banner rendered at top safe area for first N seconds
     clean_hook = " ".join((hook_text or "").split()).strip()[:120]

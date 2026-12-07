@@ -12,10 +12,24 @@ export type ClipSettings = {
     | "word_pop"
     | "hormozi"
     | "pill"
-    | "one_word";
-  layout_mode?: "crop" | "blur_bg" | "split" | "fit" | "auto";
+    | "one_word"
+    | "lime"
+    | "cinema_serif";
+  layout_mode?: "crop" | "blur_bg" | "split" | "screencast" | "fit" | "auto";
+  speaker_corner?: "auto" | "bottom_right" | "bottom_left" | "top_right" | "top_left" | "center";
   auto_reframe?: boolean;
   hook_overlay?: boolean;
+  punch_in?: boolean;
+  punch_in_zoom?: number;
+  color_grade?: "none" | "vibrant" | "cinema" | "warm" | "crisp" | "bw";
+  fade_edges?: boolean;
+  source_subtitle_trim?: number;
+  audio_normalize?: boolean;
+  target_lufs?: number;
+  watermark_text?: string;
+  watermark_position?: "top_left" | "top_right" | "bottom_left" | "bottom_right";
+  source_start?: number | null;
+  source_end?: number | null;
   language: string;
   content_type: "podcast" | "interview" | "tutorial" | "education" | "commentary";
   keywords?: string[];

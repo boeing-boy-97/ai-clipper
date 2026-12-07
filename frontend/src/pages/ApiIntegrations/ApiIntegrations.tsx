@@ -523,6 +523,72 @@ export default function ApiIntegrations() {
               )}
             </Card>
 
+            <Card
+              className="mt-4"
+              title="Connect an AI Agent (MCP Server)"
+              description="Use ClipForgeAI inside Claude Desktop, ChatGPT, Cursor, or n8n via Streamable-HTTP Model Context Protocol (JSON-RPC 2.0)."
+              actions={
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, "") || window.location.origin;
+                    const snippet = JSON.stringify(
+                      {
+                        mcpServers: {
+                          clipforgeai: {
+                            url: `${apiBase}/mcp`,
+                            headers: { Authorization: "Bearer YOUR_CF_LIVE_API_KEY" },
+                          },
+                        },
+                      },
+                      null,
+                      2,
+                    );
+                    void navigator.clipboard?.writeText(snippet);
+                  }}
+                >
+                  Copy MCP JSON
+                </Button>
+              }
+            >
+              <p className="text-sm text-secondary" style={{ marginTop: 0 }}>
+                Endpoint:{" "}
+                <code className="mono">
+                  {((import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, "") || "") + "/mcp"}
+                </code>{" "}
+                · Authenticate with any scoped <code className="mono">cf_live_*</code> API key created above.
+              </p>
+              <p className="hint" style={{ marginBottom: 8 }}>
+                <strong>12 agent tools exposed:</strong>{" "}
+                <code>list_projects</code>, <code>get_project</code>, <code>list_jobs</code>, <code>get_job</code>,{" "}
+                <code>retry_job</code>, <code>cancel_job</code>, <code>list_clips</code>, <code>get_clip</code>,{" "}
+                <code>export_clip_captions</code>, <code>generate_studio_titles</code>,{" "}
+                <code>generate_studio_chapters</code>, <code>schedule_week_batch</code>.
+              </p>
+              <pre
+                className="mono"
+                style={{
+                  fontSize: "12px",
+                  padding: "12px",
+                  borderRadius: "8px",
+                  background: "var(--surface-alt, #f6f3ec)",
+                  border: "1px solid var(--border)",
+                  overflowX: "auto",
+                  margin: 0,
+                }}
+              >{`{
+  "mcpServers": {
+    "clipforgeai": {
+      "url": "${((import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, "") || "https://your-api-host")}/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_CF_LIVE_API_KEY"
+      }
+    }
+  }
+}`}</pre>
+            </Card>
+
             {!isOwner && (
               <Card title="Owner note" className="mt-4">
                 <p className="text-sm text-secondary" style={{ margin: 0 }}>

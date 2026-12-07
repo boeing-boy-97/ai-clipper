@@ -14,6 +14,7 @@ import { serviceAuth, serviceRateLimit, requireScope } from "../middleware/servi
 import { supabaseAdmin } from "../config/supabase.js";
 import { forbidden, notFound, serverError } from "../utils/errors.js";
 import { suggestMetadata } from "../services/metadataService.js";
+import { scheduleWeekBatch } from "../services/scheduleWeekService.js";
 
 export const publishingRoutes = Router();
 
@@ -46,6 +47,38 @@ publishingRoutes.post("/jobs", rateLimit({ windowMs: 60_000, max: 30 }), async (
     });
     await audit(req, "publishing.jobs.created", undefined, { count: jobs.length, when: body.when });
     res.status(201).json({ success: true, data: jobs, count: jobs.length });
+  } catch (e) { next(e); }
+});
+
+/** Smart "Schedule a Week" distributor — spreads clips across upcoming days without slot collisions. */
+publishingRoutes.post("/schedule-week", rateLimit({ windowMs: 60_000, max: 15 }), async (req, res, next) => {
+  try {
+    const body = z.object({
+      clip_ids: z.array(z.string().uuid()).min(1).max(20),
+      social_account_ids: z.array(z.string().uuid()).min(1).max(10),
+      start_date: z.string().max(40).optional(),
+      preferred_hour_utc: z.number().int().min(0).max(23).default(15),
+      preferred_minute_utc: z.number().int().min(0).max(59).default(0),
+      days_interval: z.number().int().min(1).max(14).default(1),
+      privacy: z.enum(["private", "unlisted", "public"]).default("private"),
+    }).parse(req.body ?? {});
+
+    const result = await scheduleWeekBatch({
+      userId: req.user!.id,
+      clipIds: body.clip_ids,
+      socialAccountIds: body.social_account_ids,
+      startDateIso: body.start_date,
+      preferredHourUtc: body.preferred_hour_utc,
+      preferredMinuteUtc: body.preferred_minute_utc,
+      daysInterval: body.days_interval,
+      privacy: body.privacy,
+    });
+    await audit(req, "publishing.schedule_week.created", undefined, {
+      count: result.count,
+      days_interval: body.days_interval,
+      preferred_hour_utc: body.preferred_hour_utc,
+    });
+    res.status(201).json({ success: true, data: result });
   } catch (e) { next(e); }
 });
 

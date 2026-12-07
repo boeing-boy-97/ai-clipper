@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, DEMO } from "../../services/api";
+import { socialApi, type SocialAccount } from "../../services/integrations";
 import { useJobStatus } from "../../hooks/useJobStatus";
 import type { Clip, Job, Project, Source } from "../../types";
 import { Card } from "../../components/layout/Card";
 import { Button } from "../../components/forms/Button";
-import { StatusBadge } from "../../components/feedback/StatusBadge";
-import { EmptyState, ErrorState, InlineError, LoadingBlock } from "../../components/feedback/States";
+import { Field } from "../../components/forms/Field";
+import { Modal } from "../../components/modals/Modal";
+import { Badge, StatusBadge } from "../../components/feedback/StatusBadge";
+import { EmptyState, ErrorState, InlineError, InlineNote, LoadingBlock } from "../../components/feedback/States";
 import { Tabs } from "../../components/navigation/Tabs";
 import { ClipThumbnail, formatTime } from "../../components/video/ClipThumbnail";
 import { PublishDialog } from "../../components/PublishDialog";
@@ -37,7 +40,18 @@ function normalizeStage(stage: string): string {
   return STAGE_ALIASES[stage] ?? stage;
 }
 
-type Tab = "clips" | "transcript" | "activity";
+type Tab = "clips" | "studio" | "transcript" | "activity";
+
+type StudioTitle = {
+  title: string;
+  thumbnail_text: string;
+  angle: string;
+  score: number;
+  char_count: number;
+  mobile_safe: boolean;
+};
+
+type StudioChapter = { timestamp: string; start_seconds: number; title: string };
 
 export default function ProjectDetail() {
   const { id = "" } = useParams();
@@ -54,6 +68,118 @@ export default function ProjectDetail() {
   const [transcriptErr, setTranscriptErr] = useState<string | null>(null);
   const [publishClip, setPublishClip] = useState<Clip | null>(null);
   const [jobActionBusy, setJobActionBusy] = useState<"retry" | "cancel" | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // YouTube Studio tab state
+  const [titlesBusy, setTitlesBusy] = useState(false);
+  const [titlesSource, setTitlesSource] = useState<"ai" | "deterministic_fallback" | null>(null);
+  const [titlesNote, setTitlesNote] = useState<string | null>(null);
+  const [titles, setTitles] = useState<StudioTitle[]>([]);
+  const [refinePrompt, setRefinePrompt] = useState("");
+  const [chaptersBusy, setChaptersBusy] = useState(false);
+  const [chaptersSource, setChaptersSource] = useState<"ai" | "deterministic_fallback" | null>(null);
+  const [chapters, setChapters] = useState<StudioChapter[]>([]);
+  const [chaptersText, setChaptersText] = useState("");
+
+  // Schedule-a-week modal state
+  const [weekOpen, setWeekOpen] = useState(false);
+  const [socialAccounts, setSocialAccounts] = useState<SocialAccount[]>([]);
+  const [weekAccountIds, setWeekAccountIds] = useState<string[]>([]);
+  const [weekHour, setWeekHour] = useState(15);
+  const [weekInterval, setWeekInterval] = useState(1);
+  const [weekPrivacy, setWeekPrivacy] = useState<"private" | "unlisted" | "public">("private");
+  const [weekBusy, setWeekBusy] = useState(false);
+
+  async function openWeekModal() {
+    setWeekOpen(true);
+    setErr(null);
+    try {
+      const list = await socialApi.list();
+      const eligible = list.filter((a) => a.platform !== "google_drive" && a.status === "connected" && a.publishing_enabled);
+      setSocialAccounts(eligible);
+      if (eligible.length && weekAccountIds.length === 0) setWeekAccountIds([eligible[0].id]);
+    } catch {
+      setSocialAccounts([]);
+    }
+  }
+
+  async function submitScheduleWeek() {
+    const readyIds = clips.filter((c) => c.status === "completed").map((c) => c.id);
+    if (!readyIds.length || !weekAccountIds.length) return;
+    setWeekBusy(true);
+    setErr(null);
+    try {
+      const res = await api.scheduleWeek({
+        clip_ids: readyIds,
+        social_account_ids: weekAccountIds,
+        preferred_hour_utc: weekHour,
+        days_interval: weekInterval,
+        privacy: weekPrivacy,
+      });
+      setWeekOpen(false);
+      setNotice(`Scheduled ${res.count} publishing job(s) across ${res.slots.length} staggered slot(s). View them in Publishing or Calendar.`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not schedule batch");
+    } finally {
+      setWeekBusy(false);
+    }
+  }
+
+  async function handleBatchExport() {
+    setErr(null);
+    setNotice(null);
+    try {
+      const manifest = await api.exportProjectClips(id);
+      const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const safe = (project?.name || "project").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 50);
+      a.href = url;
+      a.download = `${safe}-export-manifest.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice(`Exported signed download manifest for ${manifest.total_ready} ready clip(s).`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not export project clips");
+    }
+  }
+
+  async function runStudioTitles(isRefine = false) {
+    setTitlesBusy(true);
+    setErr(null);
+    try {
+      const res = await api.generateStudioTitles({
+        project_id: id,
+        refinement_prompt: isRefine && refinePrompt.trim() ? refinePrompt.trim() : undefined,
+        previous_titles: isRefine ? titles.map((t) => t.title) : undefined,
+      });
+      setTitles(res.options);
+      setTitlesSource(res.source);
+      setTitlesNote(res.note ?? null);
+      if (isRefine) setRefinePrompt("");
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not generate title options");
+    } finally {
+      setTitlesBusy(false);
+    }
+  }
+
+  async function runStudioChapters() {
+    setChaptersBusy(true);
+    setErr(null);
+    try {
+      const res = await api.generateStudioChapters(id, 10);
+      setChapters(res.chapters);
+      setChaptersText(res.formatted);
+      setChaptersSource(res.source);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not generate chapter markers");
+    } finally {
+      setChaptersBusy(false);
+    }
+  }
 
   async function handleRetryJob(targetJobId: string) {
     setJobActionBusy("retry");
@@ -138,6 +264,12 @@ export default function ProjectDetail() {
           </div>
         </div>
         <div className="page-head__actions">
+          {ready.length > 0 && (
+            <>
+              <Button variant="secondary" onClick={handleBatchExport}>Export all ({ready.length})</Button>
+              <Button variant="primary" onClick={openWeekModal}>Schedule a week</Button>
+            </>
+          )}
           <Button onClick={refresh}>Refresh</Button>
           {project?.youtube_url && (
             <a className="btn btn--secondary btn--md" href={project.youtube_url} target="_blank" rel="noreferrer">Open original</a>
@@ -146,6 +278,7 @@ export default function ProjectDetail() {
       </div>
 
       <InlineError>{err}</InlineError>
+      {notice && <InlineNote>{notice}</InlineNote>}
 
       {active && latest && (() => {
         const canonicalStage = normalizeStage(latest.stage);
@@ -237,6 +370,7 @@ export default function ProjectDetail() {
         onChange={setTab}
         tabs={[
           { id: "clips", label: "Clips", count: ready.length },
+          { id: "studio", label: "YouTube Studio" },
           { id: "transcript", label: "Transcript" },
           { id: "activity", label: "Activity", count: jobs.length },
         ]}
@@ -290,6 +424,136 @@ export default function ProjectDetail() {
         )
       )}
 
+      {tab === "studio" && (
+        <div className="stack gap-4">
+          <Card
+            title="AI Title & Thumbnail Text Lab"
+            description="Generate up to 10 deduplicated YouTube titles paired with complementary 1–4 word thumbnail text and 50-character mobile payoff checks."
+            actions={
+              <Button variant="primary" size="sm" loading={titlesBusy} onClick={() => runStudioTitles(false)}>
+                {titles.length ? "Regenerate 10 titles" : "Generate 10 titles"}
+              </Button>
+            }
+          >
+            {titlesSource && (
+              <div className="row gap-2 mb-3 row--wrap">
+                <Badge tone={titlesSource === "ai" ? "success" : "warning"}>
+                  {titlesSource === "ai" ? "Generated by Gemini AI" : "Transcript fallback (no AI key)"}
+                </Badge>
+                {titlesNote && <span className="text-xs text-muted">{titlesNote}</span>}
+              </div>
+            )}
+            {titles.length === 0 ? (
+              <p className="text-sm text-muted">Click “Generate 10 titles” to brainstorm titles across curiosity, contrarian, how-to, and proof angles.</p>
+            ) : (
+              <>
+                <div className="stack gap-2">
+                  {titles.map((opt, idx) => (
+                    <div
+                      key={idx}
+                      className="row row--between row--wrap gap-2"
+                      style={{ padding: "10px 12px", border: "1px solid var(--border)", borderRadius: 8 }}
+                    >
+                      <div className="grow">
+                        <div className="text-sm" style={{ fontWeight: 600 }}>{opt.title}</div>
+                        <div className="row gap-2 mt-1 row--wrap text-xs text-muted">
+                          <Badge tone="neutral">Thumb: {opt.thumbnail_text}</Badge>
+                          <span>{opt.angle}</span>
+                          <span>· {opt.char_count} chars</span>
+                          <Badge tone={opt.mobile_safe ? "success" : "warning"}>
+                            {opt.mobile_safe ? "≤50 mobile-safe" : "truncates on phone"}
+                          </Badge>
+                        </div>
+                      </div>
+                      <div className="row gap-2">
+                        <span className="clip-card__score" title="Angle score">{opt.score.toFixed(1)}</span>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(opt.title);
+                            setNotice("Copied title to clipboard.");
+                          }}
+                        >
+                          Copy
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="row gap-2 mt-4 row--wrap">
+                  <input
+                    className="input grow"
+                    maxLength={300}
+                    placeholder="Refine titles (e.g. 'Make them punchier for founders under 45 chars')…"
+                    value={refinePrompt}
+                    onChange={(e) => setRefinePrompt(e.target.value)}
+                  />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={!refinePrompt.trim() || titlesBusy}
+                    loading={titlesBusy}
+                    onClick={() => runStudioTitles(true)}
+                  >
+                    Refine
+                  </Button>
+                </div>
+              </>
+            )}
+          </Card>
+
+          <Card
+            title="YouTube Chapter Timestamps"
+            description="Auto-build paste-ready description chapters (starts at 00:00, ≥10s apart) from this project's transcript."
+            actions={
+              <div className="row gap-2">
+                {chaptersText && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(chaptersText);
+                      setNotice("Copied chapter timestamps to clipboard.");
+                    }}
+                  >
+                    Copy chapters
+                  </Button>
+                )}
+                <Button size="sm" variant="primary" loading={chaptersBusy} onClick={runStudioChapters}>
+                  Generate chapters
+                </Button>
+              </div>
+            }
+          >
+            {chaptersSource && (
+              <div className="mb-2">
+                <Badge tone={chaptersSource === "ai" ? "success" : "warning"}>
+                  {chaptersSource === "ai" ? "Generated by Gemini AI" : "Transcript fallback"}
+                </Badge>
+              </div>
+            )}
+            {chapters.length === 0 ? (
+              <p className="text-sm text-muted">Requires a completed transcript. Click “Generate chapters” to extract markers.</p>
+            ) : (
+              <pre
+                className="mono text-sm"
+                style={{
+                  padding: 12,
+                  borderRadius: 8,
+                  background: "var(--surface-alt, #f6f3ec)",
+                  border: "1px solid var(--border)",
+                  whiteSpace: "pre-wrap",
+                  margin: 0,
+                }}
+              >
+                {chaptersText}
+              </pre>
+            )}
+          </Card>
+        </div>
+      )}
+
       {tab === "transcript" && (
         <Card title="Transcript" description={transcript ? `${transcript.segments.length} segments · ${transcript.language}` : undefined}
           actions={<Button size="sm" onClick={loadTranscript}>Reload</Button>}>
@@ -332,6 +596,92 @@ export default function ProjectDetail() {
       {publishClip && (
         <PublishDialog clip={publishClip} onClose={() => setPublishClip(null)} onCreated={refresh} />
       )}
+
+      <Modal
+        open={weekOpen}
+        onClose={() => setWeekOpen(false)}
+        title="Schedule a week of Shorts"
+        footer={
+          <div className="row gap-2">
+            <Button variant="secondary" onClick={() => setWeekOpen(false)}>Cancel</Button>
+            <Button
+              variant="primary"
+              loading={weekBusy}
+              disabled={weekAccountIds.length === 0 || ready.length === 0}
+              onClick={submitScheduleWeek}
+            >
+              Schedule {ready.length} clip(s)
+            </Button>
+          </div>
+        }
+      >
+        <div className="stack gap-4">
+          <p className="text-sm text-secondary" style={{ margin: 0 }}>
+            Spread all <strong>{ready.length}</strong> completed clip(s) across upcoming calendar days.
+            Already-booked hour slots on your selected channels are skipped automatically.
+          </p>
+          {socialAccounts.length === 0 ? (
+            <InlineNote tone="warning">
+              No publishing channels connected yet. Connect YouTube or Instagram in{" "}
+              <Link to="/social-accounts">Social accounts</Link> first.
+            </InlineNote>
+          ) : (
+            <div className="stack gap-2">
+              <span className="label">Target channels</span>
+              {socialAccounts.map((acc) => (
+                <label key={acc.id} className="row gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={weekAccountIds.includes(acc.id)}
+                    onChange={(e) =>
+                      setWeekAccountIds((prev) =>
+                        e.target.checked ? [...prev, acc.id] : prev.filter((x) => x !== acc.id),
+                      )
+                    }
+                  />
+                  <span>{acc.display_name || acc.username || acc.platform} ({acc.platform})</span>
+                </label>
+              ))}
+            </div>
+          )}
+          <div className="grid grid--3">
+            <Field label="Hour (UTC)" htmlFor="wk-hour">
+              <input
+                id="wk-hour"
+                className="input"
+                type="number"
+                min={0}
+                max={23}
+                value={weekHour}
+                onChange={(e) => setWeekHour(Math.min(23, Math.max(0, Number(e.target.value) || 0)))}
+              />
+            </Field>
+            <Field label="Every N days" htmlFor="wk-int">
+              <input
+                id="wk-int"
+                className="input"
+                type="number"
+                min={1}
+                max={14}
+                value={weekInterval}
+                onChange={(e) => setWeekInterval(Math.min(14, Math.max(1, Number(e.target.value) || 1)))}
+              />
+            </Field>
+            <Field label="Privacy" htmlFor="wk-priv">
+              <select
+                id="wk-priv"
+                className="select"
+                value={weekPrivacy}
+                onChange={(e) => setWeekPrivacy(e.target.value as typeof weekPrivacy)}
+              >
+                <option value="private">Private</option>
+                <option value="unlisted">Unlisted</option>
+                <option value="public">Public</option>
+              </select>
+            </Field>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
