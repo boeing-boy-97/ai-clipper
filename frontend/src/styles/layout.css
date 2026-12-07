@@ -29,6 +29,15 @@
   font-weight: 650;
   font-size: var(--fs-md);
   letter-spacing: -0.02em;
+  position: relative;
+}
+.sidebar__brand::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: -1px;
+  height: 2px;
+  background: var(--brand-grad);
+  opacity: 0.9;
 }
 .sidebar__brand:hover { text-decoration: none; }
 
@@ -70,7 +79,19 @@
 .nav-item--active {
   background: var(--primary-soft);
   color: var(--primary);
-  font-weight: 560;
+  font-weight: 600;
+  position: relative;
+}
+.nav-item--active::before {
+  content: "";
+  position: absolute;
+  left: -12px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 20px;
+  border-radius: 0 3px 3px 0;
+  background: var(--brand-grad);
 }
 .nav-item--active:hover { background: var(--primary-soft); color: var(--primary); }
 
@@ -93,7 +114,8 @@
 .topbar {
   height: var(--topbar-h);
   flex: 0 0 var(--topbar-h);
-  background: var(--surface);
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: saturate(160%) blur(8px);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;

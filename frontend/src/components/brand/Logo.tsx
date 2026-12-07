@@ -26,8 +26,8 @@ export function LogoMark({ size = 32, className }: { size?: number; className?: 
     >
       <defs>
         <linearGradient id="cf-mark-bg" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#3b6ca3" />
-          <stop offset="1" stopColor="#264d78" />
+          <stop stopColor="#4f46e5" />
+          <stop offset="1" stopColor="#7c3aed" />
         </linearGradient>
       </defs>
       <rect width="32" height="32" rx="9" fill="url(#cf-mark-bg)" />
