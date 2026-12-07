@@ -89,8 +89,18 @@ function formatAuthError(error: unknown): Error {
         return new Error("Too many attempts. Please wait a moment and try again.");
       case "auth/popup-closed-by-user":
         return new Error("Google sign-in popup was closed before finishing.");
+      case "auth/cancelled-popup-request":
+        return new Error("Another sign-in popup was already open. Please try again.");
       case "auth/popup-blocked":
         return new Error("Pop-up was blocked by your browser. Please allow pop-ups and try again.");
+      case "auth/unauthorized-domain":
+        return new Error(
+          "This domain is not authorized in Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains.",
+        );
+      case "auth/network-request-failed":
+        return new Error("Network error while contacting Firebase Auth. Check your connection and try again.");
+      case "auth/user-disabled":
+        return new Error("This account has been disabled.");
       case "auth/operation-not-allowed":
         return new Error(
           "Email/Password sign-in is not enabled in Firebase Authentication yet. Enable it in Firebase Console (Authentication → Sign-in method) or use Continue with Google.",

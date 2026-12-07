@@ -51,3 +51,36 @@ test("production boot passes with all required variables set", async () => {
   });
   assert.equal(code, 0, output);
 });
+
+test("production boot rejects a malformed SUPABASE_URL", async () => {
+  const { code, output } = await importEnvInProduction({
+    SUPABASE_URL: "not-a-valid-url",
+    SUPABASE_SERVICE_ROLE_KEY: "unit-test-service-role-key",
+    JWT_SECRET: "unit-test-jwt-secret-0123456789",
+    WORKER_TOKEN: "unit-test-worker-token-0123456789",
+    CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64"),
+  });
+  assert.notEqual(code, 0, "malformed SUPABASE_URL must fail in production");
+  assert.match(output, /SUPABASE_URL/);
+});
+
+test("development boot survives missing or malformed SUPABASE_URL without crashing", async () => {
+  const supabaseModuleUrl = new URL("../dist/config/supabase.js", import.meta.url).href;
+  const cwd = mkdtempSync(join(tmpdir(), "env-config-dev-test-"));
+  await execFileAsync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `const m = await import(${JSON.stringify(supabaseModuleUrl)}); if (m.isSupabaseConfigured !== false) throw new Error("expected false");`,
+    ],
+    {
+      cwd,
+      env: {
+        NODE_ENV: "development",
+        SUPABASE_URL: "not-a-valid-url",
+        PATH: process.env.PATH ?? "",
+      },
+    },
+  );
+});

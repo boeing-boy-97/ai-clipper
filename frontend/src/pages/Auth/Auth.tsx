@@ -77,9 +77,17 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
 
   const isSignup = mode === "signup";
   const emailErr = touched.email && !EMAIL.test(email) ? "Enter a valid email address." : null;
-  const passErr = touched.password && password.length < 8 ? "Use at least 8 characters." : null;
+  const passErr =
+    touched.password && (isSignup ? password.length < 8 : password.length === 0)
+      ? isSignup
+        ? "Use at least 8 characters."
+        : "Enter your password."
+      : null;
   const confirmErr = isSignup && touched.confirm && confirm !== password ? "Passwords do not match." : null;
-  const valid = EMAIL.test(email) && password.length >= 8 && (!isSignup || (confirm === password && name.trim().length > 0));
+  const valid =
+    EMAIL.test(email) &&
+    (isSignup ? password.length >= 8 : password.length > 0) &&
+    (!isSignup || (confirm === password && name.trim().length > 0));
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();

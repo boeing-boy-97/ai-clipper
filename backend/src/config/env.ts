@@ -1,5 +1,14 @@
 import "dotenv/config";
 
+function isValidHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 function req(name: string, fallback?: string): string {
   const v = process.env[name] ?? fallback;
   if (!v) throw new Error(`Missing required env var: ${name}`);
@@ -45,10 +54,13 @@ function encryptionKey(): string {
 function assertProductionConfig(): void {
   if (!isProd) return;
   const problems: string[] = [];
-  if (!process.env.SUPABASE_URL) {
+  const rawSupabaseUrl = process.env.SUPABASE_URL?.trim() ?? "";
+  if (!rawSupabaseUrl) {
     problems.push(
       "SUPABASE_URL is required (Supabase Dashboard -> Project Settings -> API -> Project URL; on Render: service -> Environment)",
     );
+  } else if (!isValidHttpUrl(rawSupabaseUrl)) {
+    problems.push("SUPABASE_URL must be a valid HTTP or HTTPS URL");
   }
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
     problems.push(
@@ -95,9 +107,15 @@ export const env = {
     .map((s) => s.trim())
     .filter(Boolean),
 
-  supabaseUrl: req("SUPABASE_URL"),
+  supabaseUrl: (() => {
+    const raw = process.env.SUPABASE_URL?.trim() ?? "";
+    if (isProd) return req("SUPABASE_URL");
+    return isValidHttpUrl(raw) ? raw : "";
+  })(),
   supabaseAnonKey: process.env.SUPABASE_ANON_KEY ?? "",
-  supabaseServiceRoleKey: req("SUPABASE_SERVICE_ROLE_KEY"),
+  supabaseServiceRoleKey: isProd
+    ? req("SUPABASE_SERVICE_ROLE_KEY")
+    : (process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? ""),
   supabaseBucket: process.env.SUPABASE_STORAGE_BUCKET ?? "ac-media",
   firebaseProjectId: process.env.FIREBASE_PROJECT_ID ?? "gen-lang-client-0791330230",
 

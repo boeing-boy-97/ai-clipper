@@ -5,8 +5,8 @@
   "description": "Cloud AI video clipper SaaS — monorepo",
   "workspaces": ["frontend", "backend"],
   "scripts": {
-    "dev": "concurrently -n web,api -c cyan,green \"npm --prefix frontend run dev\" \"npm --prefix backend run dev\"",
-    "dev:all": "concurrently -n web,api,worker,publisher -c cyan,green,yellow,magenta \"npm --prefix frontend run dev\" \"npm --prefix backend run dev\" \"npm run worker\" \"npm run publisher\"",
+    "dev": "concurrently -n web,api -c cyan,green \"VITE_PROXY_TARGET=http://127.0.0.1:8081 npm --prefix frontend run dev\" \"PORT=8081 npm --prefix backend run dev\"",
+    "dev:all": "concurrently -n web,api,worker,publisher -c cyan,green,yellow,magenta \"VITE_PROXY_TARGET=http://127.0.0.1:8081 npm --prefix frontend run dev\" \"PORT=8081 npm --prefix backend run dev\" \"npm run worker\" \"npm run publisher\"",
     "dev:api": "npm --prefix backend run dev",
     "dev:web": "npm --prefix frontend run dev",
     "build": "npm --prefix backend run build && npm --prefix frontend run build",

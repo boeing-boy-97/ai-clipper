@@ -1,4 +1,4 @@
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { env } from "./env.js";
 import {
   type FirebaseClaims,
@@ -19,10 +19,84 @@ if (typeof (globalThis as { WebSocket?: unknown }).WebSocket === "undefined") {
   (globalThis as { WebSocket?: unknown }).WebSocket = ws.default ?? ws.WebSocket;
 }
 
+const NOT_CONFIGURED_ERROR = { message: "Supabase is not configured" };
+
+function isValidHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export const isSupabaseConfigured =
+  isValidHttpUrl(env.supabaseUrl) && Boolean(env.supabaseServiceRoleKey.trim());
+
+function createUnconfiguredQuery(): unknown {
+  const result = { data: null, error: NOT_CONFIGURED_ERROR, count: null };
+  const proxy: unknown = new Proxy(
+    {},
+    {
+      get(_target, prop) {
+        if (prop === "then") {
+          return (onFulfilled?: (v: typeof result) => unknown, onRejected?: (e: unknown) => unknown) =>
+            Promise.resolve(result).then(onFulfilled, onRejected);
+        }
+        if (prop === "catch") {
+          return (onRejected?: (e: unknown) => unknown) => Promise.resolve(result).catch(onRejected);
+        }
+        if (prop === "finally") {
+          return (onFinally?: () => void) => Promise.resolve(result).finally(onFinally);
+        }
+        return () => proxy;
+      },
+    },
+  );
+  return proxy;
+}
+
+function createUnconfiguredSupabaseClient(): SupabaseClient {
+  logger.warn(
+    "Supabase is not configured (missing or invalid SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY); database-backed endpoints will return errors until configured.",
+  );
+  const authResult = { data: { user: null }, error: NOT_CONFIGURED_ERROR };
+  const listUsersResult = { data: { users: [] }, error: NOT_CONFIGURED_ERROR };
+  const storageResult = { data: null, error: NOT_CONFIGURED_ERROR };
+  const storageBucket = new Proxy(
+    {},
+    {
+      get(_target, prop) {
+        if (prop === "getPublicUrl") return () => ({ data: { publicUrl: "" } });
+        return async () => storageResult;
+      },
+    },
+  );
+  return {
+    from: () => createUnconfiguredQuery(),
+    rpc: async () => ({ data: null, error: NOT_CONFIGURED_ERROR }),
+    auth: {
+      getUser: async () => authResult,
+      admin: {
+        getUserById: async () => authResult,
+        createUser: async () => authResult,
+        updateUserById: async () => authResult,
+        deleteUser: async () => authResult,
+        listUsers: async () => listUsersResult,
+      },
+    },
+    storage: {
+      from: () => storageBucket,
+    },
+  } as unknown as SupabaseClient;
+}
+
 /** Service-role client — backend only. Bypasses RLS; never expose to the browser. */
-export const supabaseAdmin = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
-  auth: { persistSession: false, autoRefreshToken: false },
-});
+export const supabaseAdmin: SupabaseClient = isSupabaseConfigured
+  ? createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    })
+  : createUnconfiguredSupabaseClient();
 
 const firebaseUserCache = new Map<string, { id: string; email?: string }>();
 const inflightProvisions = new Map<string, Promise<{ id: string; email?: string } | null>>();
@@ -134,6 +208,10 @@ export async function getUserFromToken(token: string): Promise<{ id: string; ema
     // NOT an invalid session. Return 503 so the client surfaces a transient error
     // instead of signing the user out — a Supabase blip must never kick a logged-in
     // user back to the login screen.
+    if (!isSupabaseConfigured) {
+      logger.warn({ uid: claims.uid }, "auth: Firebase token verified, but Supabase is not configured");
+      throw serviceUnavailable("Authentication service temporarily unavailable");
+    }
     const user = await resolveFirebaseUser(claims).catch((err: unknown) => {
       logger.error({ uid: claims.uid, err: err instanceof Error ? err.message : String(err) }, "auth: Supabase user resolution threw for a verified Firebase token");
       throw serviceUnavailable("Authentication service temporarily unavailable");

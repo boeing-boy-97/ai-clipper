@@ -36,24 +36,11 @@ export function LazyAuthProvider({
   useEffect(() => {
     if (!enabled || Provider) return;
     let alive = true;
-    const load = () => {
-      import("./AuthProvider").then((m) => {
-        if (alive) setProvider(() => m.AuthProvider);
-      });
-    };
-    // Prefer idle; fall back to a macrotask so the load still starts promptly
-    // even in environments without requestIdleCallback.
-    if (typeof requestIdleCallback === "function") {
-      const id = requestIdleCallback(load, { timeout: 1500 });
-      return () => {
-        alive = false;
-        cancelIdleCallback(id);
-      };
-    }
-    const timer = setTimeout(load, 0);
+    void import("./AuthProvider").then((m) => {
+      if (alive) setProvider(() => m.AuthProvider);
+    });
     return () => {
       alive = false;
-      clearTimeout(timer);
     };
   }, [enabled, Provider]);
 

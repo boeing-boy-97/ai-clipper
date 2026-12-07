@@ -1,4 +1,4 @@
-import { supabaseAdmin } from "../config/supabase.js";
+import { isSupabaseConfigured, supabaseAdmin } from "../config/supabase.js";
 
 /**
  * Readiness probe for required production dependencies.
@@ -36,6 +36,9 @@ function withTimeout<T>(promise: PromiseLike<T>, ms: number, label: string): Pro
 
 export async function checkSupabase(): Promise<ReadinessCheck> {
   const start = Date.now();
+  if (!isSupabaseConfigured) {
+    return { ok: false, error: "Supabase is not configured", latencyMs: 0 };
+  }
   try {
     // head:true + count: "exact" performs a request that returns no rows —
     // perfect for a liveness probe of the database without touching data.
