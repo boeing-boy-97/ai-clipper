@@ -23,9 +23,23 @@ import { settingsRoutes } from "./routes/settings.routes.js";
 import { automationInternalRoutes, automationRoutes } from "./routes/automation.routes.js";
 import { adminRoutes } from "./routes/admin.routes.js";
 import { diagnoseRoutes } from "./routes/diagnose.routes.js";
+import { developerInternalRoutes, developerRoutes } from "./routes/developer.routes.js";
 
 /** OAuth callbacks arrive as top-level browser redirects; they authenticate via state. */
 const socialCors = cors({ origin: true, credentials: true });
+
+const OWN_VERCEL_PREVIEW_RE = /^https:\/\/ai-clipper(?:-[a-z0-9-]+)?\.vercel\.app$/i;
+const LOCALHOST_ORIGIN_RE = /^http:\/\/localhost:\d+$/;
+
+/** Strict CORS origin validator — allows only configured frontends, our own Vercel previews, and localhost. */
+export function isAllowedCorsOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  if (env.frontendUrls.includes(origin)) return true;
+  if (OWN_VERCEL_PREVIEW_RE.test(origin)) return true;
+  if (!env.isProd && LOCALHOST_ORIGIN_RE.test(origin)) return true;
+  // Also allow localhost in dev tools hitting staging if explicitly listed in FRONTEND_URL
+  return LOCALHOST_ORIGIN_RE.test(origin) && env.frontendUrls.some((u) => u.startsWith("http://localhost"));
+}
 
 export function buildApp() {
   const app = express();
@@ -36,9 +50,7 @@ export function buildApp() {
   app.use(
     cors({
       origin(origin, cb) {
-        if (!origin) return cb(null, true);
-        const allowed = [...env.frontendUrls, /\.vercel\.app$/, /^http:\/\/localhost:\d+$/];
-        const ok = allowed.some((a) => (typeof a === "string" ? a === origin : a.test(origin)));
+        const ok = isAllowedCorsOrigin(origin);
         cb(ok ? null : new Error("Origin not allowed by CORS"), ok);
       },
       credentials: true,
@@ -134,6 +146,9 @@ export function buildApp() {
   api.use("/analytics", authenticate, analyticsRoutes);
   api.use("/settings", authenticate, settingsRoutes);
   api.use("/admin", authenticate, adminRoutes);
+  // Developer API keys, webhooks & OpenAPI descriptor (internal worker relay mounted first).
+  api.use("/developer", developerInternalRoutes);
+  api.use("/developer", authenticate, developerRoutes);
   // Internal automation surface (worker token, no user session) — registered first so its two
   // paths win, and everything else falls through to the authenticated router below.
   api.use("/automation", automationInternalRoutes);

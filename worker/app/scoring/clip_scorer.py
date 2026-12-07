@@ -1,7 +1,9 @@
-"""Weighted ranking + topic-diversity selection.
+"""Weighted 7-factor ranking + topic-diversity selection.
 
-S = 0.25*hook + 0.20*clarity + 0.20*standalone + 0.15*value + 0.10*emotion + 0.10*ending
-(weights are normalised over whichever factors the model actually returned)
+S = 0.22*hook + 0.16*clarity + 0.16*standalone + 0.15*value
+  + 0.11*relevance + 0.10*emotion + 0.10*ending
+(weights are normalised over whichever factors the model actually returned, so
+legacy 6-factor payloads remain 100% compatible)
 """
 from __future__ import annotations
 
@@ -11,10 +13,11 @@ import re
 log = logging.getLogger(__name__)
 
 WEIGHTS = {
-    "hook": 0.25,
-    "clarity": 0.20,
-    "standalone": 0.20,
+    "hook": 0.22,
+    "clarity": 0.16,
+    "standalone": 0.16,
     "value": 0.15,
+    "relevance": 0.11,
     "emotion": 0.10,
     "ending": 0.10,
 }
@@ -109,7 +112,7 @@ def heuristic_candidates(segments: list[dict], *, min_d: float, max_d: float, wa
             "category": "insight",
             "transcript_excerpt": text[:600],
             "scores": {"hook": base, "clarity": base, "standalone": base - 0.5,
-                       "value": base, "emotion": base - 2, "ending": base - 1},
+                       "value": base, "relevance": base - 0.5, "emotion": base - 2, "ending": base - 1},
         })
         idx += 1
         cursor = window[-1]["end"] + 1.0

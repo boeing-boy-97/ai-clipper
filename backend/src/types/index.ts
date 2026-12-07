@@ -4,7 +4,18 @@ export type ClipSettings = {
   max_duration: number;
   aspect_ratio: "9:16" | "1:1" | "16:9";
   captions: boolean;
-  caption_style: "clean" | "bold_keyword" | "minimal" | "large_social";
+  caption_style:
+    | "clean"
+    | "bold_keyword"
+    | "minimal"
+    | "large_social"
+    | "word_pop"
+    | "hormozi"
+    | "pill"
+    | "one_word";
+  layout_mode?: "crop" | "blur_bg" | "split" | "fit" | "auto";
+  auto_reframe?: boolean;
+  hook_overlay?: boolean;
   language: string;
   content_type: "podcast" | "interview" | "tutorial" | "education" | "commentary";
   keywords?: string[];

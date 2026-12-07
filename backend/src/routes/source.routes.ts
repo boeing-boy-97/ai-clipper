@@ -37,24 +37,30 @@ sourceRoutes.post("/upload-url", rateLimit({ windowMs: 60_000, max: 20 }), async
   } catch (e) { next(e); }
 });
 
-/** Step B: the browser confirms; we verify the object really landed. */
-sourceRoutes.post("/complete-upload", async (req, res, next) => {
+/** Step B: the browser confirms; we verify the object really landed and belongs to this project. */
+sourceRoutes.post("/complete-upload", rateLimit({ windowMs: 60_000, max: 30 }), async (req, res, next) => {
   try {
     const body = completeUploadSchema.parse(req.body);
+    await assertProjectOwner(body.project_id, req.user!.id);
     const { data: source, error } = await supabaseAdmin
       .from("ac_media_sources").select("*").eq("id", body.source_id).maybeSingle();
     if (error) throw serverError(error.message);
     if (!source) throw notFound("Source not found");
     if (source.user_id !== req.user!.id) throw notFound("Source not found");
+    if (source.project_id !== body.project_id) throw conflict("Source does not belong to this project");
 
     const stat = await storage.stat(source.object_key);
     if (!stat) throw badRequest("Uploaded file was not found in storage. Try uploading again.");
 
     const { data: updated } = await supabaseAdmin.from("ac_media_sources").update({
       import_status: "ready", size_bytes: stat.size || source.size_bytes,
-    }).eq("id", source.id).select("*").single();
+    }).eq("id", source.id).eq("user_id", req.user!.id).select("*").single();
 
-    await supabaseAdmin.from("ac_projects").update({ status: "ready" }).eq("id", body.project_id);
+    await supabaseAdmin
+      .from("ac_projects")
+      .update({ status: "ready" })
+      .eq("id", body.project_id)
+      .eq("user_id", req.user!.id);
     res.json({ success: true, data: updated });
   } catch (e) { next(e); }
 });

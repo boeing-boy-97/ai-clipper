@@ -3,10 +3,17 @@ from __future__ import annotations
 
 import logging
 
+from app.media.scene_detector import snap_to_scene
+
 log = logging.getLogger(__name__)
 
 
-def _snap_to_boundaries(candidate: dict, segments: list[dict], tolerance: float = 8.0) -> dict:
+def _snap_to_boundaries(
+    candidate: dict,
+    segments: list[dict],
+    tolerance: float = 8.0,
+    scenes: list[float] | None = None,
+) -> dict:
     if not segments:
         return candidate
     start = float(candidate["start"])
@@ -28,12 +35,20 @@ def _snap_to_boundaries(candidate: dict, segments: list[dict], tolerance: float 
     if best_delta <= tolerance:
         end = best_end + 0.35
 
+    # Gently pull edges onto nearby hard visual scene cuts when safe (< 1.2s from sentence boundary)
+    if scenes:
+        snapped_s = snap_to_scene(start, scenes, max_delta=1.2)
+        snapped_e = snap_to_scene(end, scenes, max_delta=1.2)
+        if snapped_e > snapped_s + 3.0:
+            start, end = max(0.0, snapped_s), snapped_e
+
     candidate = {**candidate, "start": round(start, 2), "end": round(end, 2)}
     return candidate
 
 
 def validate(candidates: list[dict], *, segments: list[dict], duration: float,
-             min_duration: float, max_duration: float, hard_max: float = 195.0) -> tuple[list[dict], list[dict]]:
+             min_duration: float, max_duration: float, hard_max: float = 195.0,
+             scenes: list[float] | None = None) -> tuple[list[dict], list[dict]]:
     """Returns (valid, rejected). Rejections are kept for debugging/analytics."""
     valid: list[dict] = []
     rejected: list[dict] = []
@@ -49,7 +64,11 @@ def validate(candidates: list[dict], *, segments: list[dict], duration: float,
             reject(raw, "non-numeric timestamps")
             continue
 
-        c = _snap_to_boundaries({**raw, "start": start, "end": end}, segments)
+        if start >= duration or end <= 0 or end <= start:
+            reject(raw, "timestamps out of media bounds")
+            continue
+
+        c = _snap_to_boundaries({**raw, "start": start, "end": end}, segments, scenes=scenes)
         start, end = c["start"], c["end"]
 
         if start < 0:

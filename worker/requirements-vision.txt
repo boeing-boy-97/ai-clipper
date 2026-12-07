@@ -1,0 +1,4 @@
+# Optional CPU-only face tracking (keeps default Railway 512 MB image fast & lean).
+# Install locally:  pip install -r requirements-vision.txt
+# Install in Docker: docker build --build-arg INSTALL_FACE_TRACKING=true ./worker
+opencv-python-headless==4.10.0.84

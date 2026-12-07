@@ -1,12 +1,13 @@
 import type { NextFunction, Request, Response } from "express";
 import { getUserFromToken, mapSupabaseErrorToHttp, supabaseAdmin } from "../config/supabase.js";
+import { API_KEY_PREFIX, resolveApiKeyUser } from "../services/apiKeyService.js";
 import { forbidden, unauthorized } from "../utils/errors.js";
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
     interface Request {
-      user?: { id: string; email?: string };
+      user?: { id: string; email?: string; authMethod?: "session" | "api_key"; scopes?: string[] };
     }
   }
 }
@@ -57,20 +58,44 @@ export function extractBearerToken(header: string | undefined): string {
   return match ? match[1] : "";
 }
 
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
 export function createAuthenticateMiddleware(deps: {
   resolveToken: (token: string) => Promise<{ id: string; email?: string } | null>;
+  resolveApiKey?: (
+    rawKey: string,
+  ) => Promise<{ id: string; email?: string; scopes?: string[] } | null>;
   checkSuspended: (userId: string) => Promise<boolean>;
 }) {
   return async function authenticateMiddleware(req: Request, _res: Response, next: NextFunction) {
     try {
-      const token = extractBearerToken(req.headers.authorization);
-      if (!token) throw unauthorized("Missing bearer token");
-      const user = await deps.resolveToken(token);
+      const apiKeyHeader = typeof req.headers["x-api-key"] === "string" ? req.headers["x-api-key"].trim() : "";
+      const bearer = extractBearerToken(req.headers.authorization);
+      const presentedApiKey = apiKeyHeader || (bearer.startsWith(API_KEY_PREFIX) ? bearer : "");
+
+      if (presentedApiKey) {
+        if (!deps.resolveApiKey) throw unauthorized("API keys are not enabled");
+        const keyUser = await deps.resolveApiKey(presentedApiKey);
+        if (!keyUser) throw unauthorized("Invalid, revoked, or expired API key");
+        if (await deps.checkSuspended(keyUser.id)) {
+          throw forbidden("This account is suspended. Contact the workspace owner.");
+        }
+        const scopes = keyUser.scopes ?? ["read"];
+        const needed = MUTATING_METHODS.has(req.method.toUpperCase()) ? "write" : "read";
+        if (!scopes.includes(needed)) {
+          throw forbidden(`API key lacks required '${needed}' scope`);
+        }
+        req.user = { id: keyUser.id, email: keyUser.email, authMethod: "api_key", scopes };
+        return next();
+      }
+
+      if (!bearer) throw unauthorized("Missing bearer token");
+      const user = await deps.resolveToken(bearer);
       if (!user) throw unauthorized("Invalid or expired session");
       if (await deps.checkSuspended(user.id)) {
         throw forbidden("This account is suspended. Contact the workspace owner.");
       }
-      req.user = { id: user.id, email: user.email };
+      req.user = { id: user.id, email: user.email, authMethod: "session" };
       next();
     } catch (e) {
       next(e);
@@ -80,5 +105,6 @@ export function createAuthenticateMiddleware(deps: {
 
 export const authenticate = createAuthenticateMiddleware({
   resolveToken: getUserFromToken,
+  resolveApiKey: resolveApiKeyUser,
   checkSuspended: isSuspended,
 });
