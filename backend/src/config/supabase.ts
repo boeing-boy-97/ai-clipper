@@ -7,6 +7,7 @@ import {
   verifyFirebaseIdToken,
 } from "./firebaseAuth.js";
 import { logger } from "../utils/logger.js";
+import { serviceUnavailable } from "../utils/errors.js";
 
 /**
  * Node 20 has no native WebSocket, which supabase-js touches when it initialises the
@@ -123,12 +124,23 @@ export async function getUserFromToken(token: string): Promise<{ id: string; ema
   if (isFirebaseTokenIssuer(token)) {
     const claims = await verifyFirebaseIdToken(token);
     if (!claims) {
+      // Genuinely invalid/expired token or project/audience mismatch — this IS an
+      // invalid session, so 401 is correct and the client should sign out.
       logger.warn("auth: Firebase ID token presented but failed verification (expired, bad signature, or project/audience mismatch)");
       return null;
     }
-    const user = await resolveFirebaseUser(claims);
+    // The Firebase token is valid. Any failure to resolve/provision the Supabase user
+    // here is a BACKEND DEPENDENCY outage (Supabase unreachable / stale service key),
+    // NOT an invalid session. Return 503 so the client surfaces a transient error
+    // instead of signing the user out — a Supabase blip must never kick a logged-in
+    // user back to the login screen.
+    const user = await resolveFirebaseUser(claims).catch((err: unknown) => {
+      logger.error({ uid: claims.uid, err: err instanceof Error ? err.message : String(err) }, "auth: Supabase user resolution threw for a verified Firebase token");
+      throw serviceUnavailable("Authentication service temporarily unavailable");
+    });
     if (!user) {
       logger.warn({ uid: claims.uid }, "auth: Firebase token verified but no Supabase user could be resolved/provisioned");
+      throw serviceUnavailable("Authentication service temporarily unavailable");
     }
     return user;
   }
