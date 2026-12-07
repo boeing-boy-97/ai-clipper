@@ -1,5 +1,5 @@
-import { supabaseAdmin } from "../config/supabase.js";
-import { notFound, forbidden, serverError } from "../utils/errors.js";
+import { mapSupabaseErrorToHttp, supabaseAdmin } from "../config/supabase.js";
+import { notFound } from "../utils/errors.js";
 import { DEFAULT_SETTINGS, type ClipSettings } from "../types/index.js";
 import { collectProjectKeys, deleteObjectsForKeys } from "./storageCleanupService.js";
 import { logger } from "../utils/logger.js";
@@ -10,7 +10,7 @@ export async function assertProjectOwner(projectId: string, userId: string) {
     .select("*")
     .eq("id", projectId)
     .maybeSingle();
-  if (error) throw serverError(error.message);
+  if (error) throw mapSupabaseErrorToHttp(error, "projects.assertOwner");
   if (!data) throw notFound("Project not found");
   /**
    * `not_found`, not `forbidden`, when the row belongs to someone else.
@@ -32,10 +32,10 @@ export async function createProject(userId: string, input: {
   const settings = { ...DEFAULT_SETTINGS, ...(input.settings ?? {}) };
   const { data, error } = await supabaseAdmin
     .from("ac_projects")
-    .insert({ user_id: userId, name: input.name, settings, youtube_url: input.youtube_url ?? null })
+    .insert({ user_id: userId, name: input.name.trim(), settings, youtube_url: input.youtube_url ?? null })
     .select("*")
     .single();
-  if (error) throw serverError(error.message);
+  if (error) throw mapSupabaseErrorToHttp(error, "projects.create");
   return data;
 }
 
@@ -46,7 +46,7 @@ export async function listProjects(userId: string) {
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
     .limit(100);
-  if (error) throw serverError(error.message);
+  if (error) throw mapSupabaseErrorToHttp(error, "projects.list");
   return data ?? [];
 }
 
@@ -83,7 +83,7 @@ export async function deleteProject(projectId: string, userId: string) {
   }
 
   const { error } = await supabaseAdmin.from("ac_projects").delete().eq("id", projectId).eq("user_id", userId);
-  if (error) throw serverError(error.message);
+  if (error) throw mapSupabaseErrorToHttp(error, "projects.delete");
 
   if (keys.length) {
     const result = await deleteObjectsForKeys(keys, userId).catch((e) => {

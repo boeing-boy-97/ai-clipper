@@ -41,6 +41,10 @@ services:
       # Copy the exact same value to worker/ (and publisher/ if deployed).
       - key: WORKER_TOKEN
         generateValue: true
+      # Firebase project ID used to verify incoming Firebase ID tokens.
+      # Must match VITE_FIREBASE_PROJECT_ID in Vercel.
+      - key: FIREBASE_PROJECT_ID
+        value: gen-lang-client-0791330230
       # Comma-separated browser origins allowed by CORS (your Vercel domain).
       - key: FRONTEND_URL
         sync: false

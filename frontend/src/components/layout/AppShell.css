@@ -43,6 +43,20 @@
 }
 .topbar__cta:hover { text-decoration: none; filter: brightness(1.05); }
 
+.shell__outage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  border-radius: var(--r-md);
+  border: 1px solid color-mix(in srgb, #d97706 40%, var(--border, #e5e7eb));
+  background: color-mix(in srgb, #fef3c7 55%, var(--surface, #fff));
+  color: var(--text, #1f2937);
+  font-size: var(--fs-sm);
+}
+
 @media (max-width: 860px) {
   .shell__scrim {
     display: block;

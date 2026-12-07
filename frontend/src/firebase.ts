@@ -1,5 +1,13 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider, type User } from "firebase/auth";
+import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  inMemoryPersistence,
+  setPersistence,
+  type User,
+} from "firebase/auth";
 import {
   doc,
   getDoc,
@@ -61,6 +69,14 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
  */
 export const firebaseApiKey: string = firebaseConfig.apiKey ?? "";
 export const auth = getAuth(app);
+
+// Explicitly persist sign-in sessions across full page refreshes and browser restarts.
+// Fall back gracefully in restricted environments (e.g. private browsing / blocked storage).
+export const authPersistenceReady: Promise<void> = setPersistence(auth, browserLocalPersistence)
+  .catch(() => setPersistence(auth, browserSessionPersistence))
+  .catch(() => setPersistence(auth, inMemoryPersistence))
+  .catch(() => undefined);
+
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
 
