@@ -84,7 +84,11 @@ select ac_apply_owner_policies('ac_usage_records', 'user_id');
 select ac_apply_owner_policies('ac_notifications', 'user_id');
 select ac_apply_owner_policies('ac_social_accounts', 'user_id');
 select ac_apply_owner_policies('ac_publishing_jobs', 'user_id');
-select ac_apply_owner_policies('ac_publishing_attempts', 'user_id');
+-- ac_publishing_attempts is a server-side audit log: the API/workers write it via the
+-- service role (which bypasses RLS) and read it back the same way, filtered by
+-- publishing_job_id. It has no user_id column, so it gets RLS enabled with NO client
+-- policies (deny-by-default) — same treatment as the secret tables. Adding an owner
+-- policy here would reference a non-existent column and abort the whole script.
 select ac_apply_owner_policies('ac_publishing_profiles', 'user_id');
 select ac_apply_owner_policies('ac_user_settings', 'user_id');
 select ac_apply_owner_policies('ac_automation_workflows', 'user_id');
