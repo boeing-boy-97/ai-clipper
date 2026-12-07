@@ -19,6 +19,8 @@ const appSrc = fs.readFileSync(path.resolve("src/App.tsx"), "utf8");
  * Compiles a tiny isolated runner replicating `api.ts` request/refresh/503 state machine
  * by bundling `src/services/api.ts` directly with Vite's esbuild dependency.
  */
+let instanceSeq = 0;
+
 async function loadApiModule() {
   const esbuild = await import("esbuild");
   const result = await esbuild.build({
@@ -33,7 +35,7 @@ async function loadApiModule() {
       "import.meta.env.PROD": "true",
     },
   });
-  const code = result.outputFiles[0].text;
+  const code = `${result.outputFiles[0].text}\n// instance-${++instanceSeq}\n`;
   const dataUrl = `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
   return import(dataUrl);
 }
@@ -157,12 +159,65 @@ test("12b. Persistent 401 after refresh logs out once; HTTP 503 & network error 
 });
 
 test("13. Firebase persistence, auth hydration guard, and redirect-loop prevention are wired", () => {
+  assert.match(firebaseSrc, /initializeApp\(firebaseConfig\)/);
+  assert.match(firebaseSrc, /new GoogleAuthProvider\(\)/);
   assert.match(firebaseSrc, /browserLocalPersistence/);
   assert.match(firebaseSrc, /setPersistence\(auth,\s*browserLocalPersistence\)/);
+  assert.match(authSrc, /signInWithPopup\(auth,\s*googleProvider\)/);
+  assert.match(authSrc, /getIdToken\(true\)/);
   assert.match(authSrc, /await authPersistenceReady/);
   assert.match(authSrc, /await auth\.authStateReady\(\)/);
   assert.match(authSrc, /onIdTokenChanged/);
   assert.match(apiSrc, /inflightRefresh/);
   assert.match(appSrc, /PUBLIC_AUTH_SAFE_PATHS/);
   assert.match(appSrc, /setEmail\(null\)/);
+});
+
+test("14. Logout and subsequent re-login reset session guard and send fresh Authorization Bearer headers", async () => {
+  const mod = await loadApiModule();
+  let token = "session-1-token";
+  let logoutCount = 0;
+  const seenAuth = [];
+
+  mod.setTokenProvider(async () => token);
+  mod.setTokenRefresher(async () => null);
+  mod.setUnauthorizedHandler(() => {
+    logoutCount += 1;
+    token = null;
+  });
+
+  const origFetch = globalThis.fetch;
+  try {
+    // Session 1 expires with persistent 401 -> logs out once
+    globalThis.fetch = async (_url, init) => {
+      seenAuth.push(init?.headers?.Authorization ?? null);
+      if (init?.headers?.Authorization === "Bearer session-2-token") {
+        return new Response(JSON.stringify({ success: true, data: { ok: true } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ success: false, error: { code: "unauthorized", message: "Expired" } }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+
+    await assert.rejects(() => mod.apiCall("/projects"), (err) => err instanceof mod.ApiError && err.status === 401);
+    assert.equal(logoutCount, 1);
+
+    // Re-login with fresh token resets guard and authorizes backend call
+    token = "session-2-token";
+    mod.resetSessionGuard();
+    const res = await mod.apiCall("/projects");
+    assert.deepEqual(res, { ok: true });
+    assert.equal(seenAuth.at(-1), "Bearer session-2-token");
+
+    // A later genuine 401 in session 2 fires logout again (guard was properly reset)
+    token = "session-2-expired";
+    await assert.rejects(() => mod.apiCall("/notifications"), (err) => err instanceof mod.ApiError && err.status === 401);
+    assert.equal(logoutCount, 2);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });
