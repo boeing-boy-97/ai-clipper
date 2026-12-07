@@ -10,9 +10,23 @@ import "./Auth.css";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-/** Turns a Firebase Auth error code into a clear, actionable message. */
-function friendlyAuthError(e: unknown, fallback: string): string {
+/** Turns a Firebase Auth error code into a clear, actionable message.
+ *  For `auth/internal-error`, asks the backend to probe the Firebase project and
+ *  returns the precise root cause (the client SDK hides it); falls back to the
+ *  generic diagnostic if the probe is unavailable. Firebase is imported lazily
+ *  inside the branch so first paint stays fast. */
+async function friendlyAuthError(e: unknown, fallback: string): Promise<string> {
   const code = e instanceof Error && "code" in e ? String((e as { code?: unknown }).code) : "";
+  if (code === "auth/internal-error") {
+    try {
+      const { probeFirebaseDiagnosis } = await import("../../services/auth");
+      const diag = await probeFirebaseDiagnosis();
+      if (diag?.diagnosis) return diag.diagnosis;
+    } catch {
+      /* probe unavailable — fall through to the generic diagnostic */
+    }
+    return diagnoseInternalError(e);
+  }
   const map: Record<string, string> = {
     "auth/email-already-in-use": "An account already exists for this email. Try signing in instead.",
     "auth/invalid-email": "That email address doesn't look right.",
@@ -24,7 +38,6 @@ function friendlyAuthError(e: unknown, fallback: string): string {
     "auth/network-request-failed": "Network problem — check your connection and try again.",
     "auth/weak-password": "Use at least 8 characters.",
     "auth/operation-not-allowed": "Email/password sign-in is disabled on this project's Firebase settings.",
-    "auth/internal-error": diagnoseInternalError(e),
     "auth/invalid-api-key": "The app's Firebase API key is invalid. Check the Firebase web configuration in the Vercel environment variables.",
     "auth/project-not-found": "The Firebase project in the app's configuration could not be found. Verify the Firebase project settings in Vercel.",
   };
@@ -63,7 +76,7 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
       onAuth?.(res.user.email ?? email);
       nav("/overview");
     } catch (e) {
-      setErr(friendlyAuthError(e, "Could not complete sign-in."));
+      setErr(await friendlyAuthError(e, "Could not complete sign-in."));
     } finally { setBusy(false); }
   }
 
@@ -75,7 +88,7 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
       onAuth?.(res.user.email ?? "");
       nav("/overview");
     } catch (e) {
-      setErr(friendlyAuthError(e, "Could not complete Google sign-in."));
+      setErr(await friendlyAuthError(e, "Could not complete Google sign-in."));
     } finally { setBusy(false); }
   }
 

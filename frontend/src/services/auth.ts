@@ -9,11 +9,49 @@ import {
   updateProfile,
   type User,
 } from "firebase/auth";
-import { auth, googleProvider, syncUserProfile } from "../firebase";
-import { setTokenProvider, setTokenRefresher, resetSessionGuard } from "./api";
+import { auth, googleProvider, syncUserProfile, firebaseApiKey } from "../firebase";
+import { setTokenProvider, setTokenRefresher, resetSessionGuard, apiCall } from "./api";
 import { diagnoseInternalError } from "./authErrors";
 
 setTokenProvider(async () => (auth.currentUser ? auth.currentUser.getIdToken() : null));
+
+/** Minimal shape of the backend's `/diagnose/firebase` response. */
+interface FirebaseDiagnosis {
+  apiKeyValid: boolean;
+  emailPasswordEnabled: boolean | null;
+  reason: string;
+  diagnosis: string;
+}
+
+/**
+ * Probe the backend's Firebase diagnostic endpoint. The Firebase Web SDK hides
+ * the real reason behind `auth/internal-error`, so we ask the backend (which can
+ * reach the Identity Toolkit API) what the actual cause is. Returns null if the
+ * probe is unavailable or fails — the caller falls back to the generic message.
+ */
+export async function probeFirebaseDiagnosis(): Promise<FirebaseDiagnosis | null> {
+  if (!firebaseApiKey) return null;
+  try {
+    return await apiCall<FirebaseDiagnosis>(
+      `/diagnose/firebase?key=${encodeURIComponent(firebaseApiKey)}`,
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * For `auth/internal-error`, replace the generic message with the precise,
+ * actionable diagnosis from the backend probe. Other errors keep the synchronous
+ * mapping in `formatAuthError`.
+ */
+async function enrichAuthError(error: unknown): Promise<Error> {
+  if (error instanceof FirebaseError && error.code === "auth/internal-error") {
+    const probe = await probeFirebaseDiagnosis();
+    if (probe?.diagnosis) return new Error(probe.diagnosis);
+  }
+  return formatAuthError(error);
+}
 
 /**
  * Forces a fresh ID token from Firebase (bypassing the cached one). The API client uses
@@ -79,7 +117,7 @@ export async function signIn(email: string, password: string): Promise<{ user: U
     resetSessionGuard();
     return { user: cred.user };
   } catch (error) {
-    throw formatAuthError(error);
+    throw await enrichAuthError(error);
   }
 }
 
@@ -95,7 +133,7 @@ export async function signUp(email: string, password: string, name?: string): Pr
     resetSessionGuard();
     return { user: cred.user };
   } catch (error) {
-    throw formatAuthError(error);
+    throw await enrichAuthError(error);
   }
 }
 
@@ -106,7 +144,7 @@ export async function signInWithGoogle(): Promise<{ user: User }> {
     resetSessionGuard();
     return { user: cred.user };
   } catch (error) {
-    throw formatAuthError(error);
+    throw await enrichAuthError(error);
   }
 }
 
