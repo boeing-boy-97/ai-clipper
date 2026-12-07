@@ -21,7 +21,27 @@ export type ProviderInfo = {
   user_credential: Credential | null;
 };
 
+export type PipelineStatus = {
+  role: string;
+  byok_allowed: boolean;
+  api_public_url: string;
+  storage_driver: "supabase" | "r2";
+  storage_bucket: string;
+  encryption_key_configured: boolean;
+  redis_configured: boolean;
+  youtube_api_key_configured: boolean;
+  youtube_download_enabled: boolean;
+  drive_download_enabled: boolean;
+  in_process_publisher_enabled: boolean;
+  internal_scheduler_enabled: boolean;
+  oauth: { youtube: boolean; instagram: boolean; google_drive: boolean };
+  connected_accounts: { youtube: number; instagram: number; google_drive: number };
+  ai: { groq: boolean; openai: boolean; gemini: boolean; anthropic: boolean };
+  worker: { seen: boolean; last_heartbeat_at: string | null };
+};
+
 export const integrationsApi = {
+  status: () => apiCall<PipelineStatus>("/integrations/status"),
   providers: () =>
     apiCall<{ role: string; byok_allowed: boolean; providers: ProviderInfo[] }>("/integrations/providers"),
   addPlatformKey: (provider: string, api_key: string) =>
@@ -44,7 +64,7 @@ export const integrationsApi = {
 
 export type SocialAccount = {
   id: string;
-  platform: "youtube" | "instagram" | "tiktok" | "facebook" | "linkedin";
+  platform: "youtube" | "instagram" | "tiktok" | "facebook" | "linkedin" | "google_drive";
   external_account_id: string;
   display_name: string | null;
   username: string | null;
@@ -59,10 +79,15 @@ export type SocialAccount = {
 
 export const socialApi = {
   list: () => apiCall<SocialAccount[]>("/social/accounts"),
-  connectUrl: (platform: "youtube" | "instagram") =>
+  connectUrl: (platform: "youtube" | "instagram" | "google-drive") =>
     apiCall<{ authorize_url: string }>(`/social/${platform}/connect`),
   verify: (id: string) => apiCall<{ ok: boolean; display_name?: string; error?: string }>(`/social/accounts/${id}/verify`, { method: "POST" }),
   refresh: (id: string) => apiCall<unknown>(`/social/accounts/${id}/refresh`, { method: "POST" }),
+  togglePublishing: (id: string, publishing_enabled: boolean) =>
+    apiCall<SocialAccount>(`/social/accounts/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ publishing_enabled }),
+    }),
   disconnect: (id: string) => apiCall<unknown>(`/social/accounts/${id}`, { method: "DELETE" }),
 };
 
@@ -118,6 +143,10 @@ export const publishingApi = {
   approve: (id: string, scheduledAt?: string) =>
     apiCall<PublishingJob>(`/publishing/jobs/${id}/approve`, {
       method: "POST", body: JSON.stringify(scheduledAt ? { scheduled_at: scheduledAt } : {}),
+    }),
+  publishNow: (id: string) =>
+    apiCall<{ job: PublishingJob; outcome: Record<string, unknown> }>(`/publishing/jobs/${id}/publish-now`, {
+      method: "POST",
     }),
   bulkApprove: (ids: string[]) =>
     apiCall<{ approved: number; failed: unknown[] }>("/publishing/jobs/bulk-approve", {
@@ -279,6 +308,13 @@ export type AutomationRun = {
   finished_at: string | null;
 };
 
+export type AutomationSchedule = {
+  intervalMinutes?: number;
+  timezone?: string;
+  maxPerDay?: number;
+  minIntervalMinutes?: number;
+};
+
 export type Automation = {
   id: string;
   name: string;
@@ -289,7 +325,8 @@ export type Automation = {
   auto_publish: boolean;
   target_account_ids: string[];
   settings: Record<string, unknown>;
-  schedule: Record<string, unknown> | null;
+  schedule: AutomationSchedule | null;
+  next_run_at?: string | null;
   created_at: string;
   updated_at: string;
   last_run?: AutomationRun | null;
@@ -316,10 +353,12 @@ export const automationApi = {
     target_account_ids?: string[];
     mode?: AutomationMode;
     enabled?: boolean;
+    schedule?: AutomationSchedule | null;
   }) => apiCall<Automation>("/automation", { method: "POST", body: JSON.stringify(input) }),
   update: (id: string, patch: Partial<{
     name: string; enabled: boolean; mode: AutomationMode;
     settings: Record<string, unknown>; target_account_ids: string[]; source_id: string;
+    schedule: AutomationSchedule | null;
   }>) => apiCall<Automation>(`/automation/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
   remove: (id: string) => apiCall<unknown>(`/automation/${id}`, { method: "DELETE" }),
   run: (id: string) => apiCall<{ run_id: string; job_id: string; status: string }>(
@@ -375,6 +414,7 @@ export type AdminHealth = {
   processing_jobs: number;
   due_publishing: number;
   last_job_at: string | null;
+  last_worker_heartbeat_at?: string | null;
   worker_seen: boolean;
 };
 
@@ -437,6 +477,14 @@ export const adminApi = {
   requeueJob: (id: string) => apiCall<unknown>(`/admin/jobs/${id}/requeue`, { method: "POST" }),
   publishing: () => apiCall<AdminPublishingRow[]>("/admin/publishing"),
   health: () => apiCall<AdminHealth>("/admin/health"),
+  runPublishingTick: () =>
+    apiCall<{ recovered: number; released: number; claimed: number; results: unknown[] }>("/admin/ticks/publishing", {
+      method: "POST",
+    }),
+  runAutomationTick: () =>
+    apiCall<{ due: number; started: string[]; skipped: Array<{ id: string; reason: string }> }>("/admin/ticks/automation", {
+      method: "POST",
+    }),
   auditLogs: (limit = 50, action?: string) =>
     apiCall<AdminAuditRow[]>(`/admin/audit-logs?limit=${limit}${action ? `&action=${encodeURIComponent(action)}` : ""}`),
 };

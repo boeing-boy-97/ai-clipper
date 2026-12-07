@@ -21,6 +21,18 @@ log = logging.getLogger(__name__)
 INIT_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
 
 
+def _merge_hashtags(body: str, hashtags: list[str], limit: int) -> str:
+    """Append hashtags without duplicating ones already included in body."""
+    text = (body or "").strip()
+    lower = text.lower()
+    missing = [h for h in (hashtags or []) if h and h.lower() not in lower]
+    if not missing:
+        return text[:limit]
+    tag_line = " ".join(missing)
+    budget = max(0, limit - len(tag_line) - (2 if text else 0))
+    return "\n\n".join(filter(None, [text[:budget].strip(), tag_line]))[:limit]
+
+
 class YouTubeAdapter(Adapter):
     platform = "youtube"
     max_duration_seconds = 180
@@ -28,8 +40,8 @@ class YouTubeAdapter(Adapter):
     requires_public_url = False
     requires_professional_account = False
 
-    def start_upload(self, ctx: PublishContext) -> tuple[str | None, PublishResult]:
-        description = "\n\n".join(filter(None, [ctx.description, " ".join(ctx.hashtags)]))[:4900]
+    def start_upload(self, ctx: PublishContext, content_length: int | None = None) -> tuple[str | None, PublishResult]:
+        description = _merge_hashtags(ctx.description, ctx.hashtags, 4900)
         body = {
             "snippet": {
                 "title": (ctx.title or "Clip")[:100],
@@ -39,21 +51,38 @@ class YouTubeAdapter(Adapter):
             },
             "status": {"privacyStatus": ctx.privacy, "selfDeclaredMadeForKids": False},
         }
+        headers = {
+            "Authorization": f"Bearer {ctx.access_token}",
+            "Content-Type": "application/json; charset=UTF-8",
+            "X-Upload-Content-Type": "video/mp4",
+        }
+        if content_length is not None and content_length > 0:
+            headers["X-Upload-Content-Length"] = str(content_length)
         with httpx.Client(timeout=60.0) as client:
             r = client.post(
                 f"{INIT_URL}?uploadType=resumable&part=snippet,status",
-                headers={
-                    "Authorization": f"Bearer {ctx.access_token}",
-                    "Content-Type": "application/json; charset=UTF-8",
-                    "X-Upload-Content-Type": "video/mp4",
-                },
+                headers=headers,
                 content=json.dumps(body),
             )
         if r.status_code >= 400:
+            lower = r.text.lower()
+            is_quota = r.status_code == 429 or (
+                r.status_code == 403 and any(k in lower for k in ("quotaexceeded", "usagelimit", "ratelimit"))
+            )
+            is_auth = r.status_code == 401 or (r.status_code == 403 and "invalidcredentials" in lower)
+            code = (
+                "token_invalid"
+                if is_auth
+                else "rate_limited"
+                if is_quota
+                else "yt_forbidden"
+                if r.status_code == 403
+                else "yt_init_failed"
+            )
             return None, PublishResult(
                 ok=False,
-                retryable=r.status_code >= 500 or r.status_code == 429,
-                error_code="token_invalid" if r.status_code in (401, 403) else "yt_init_failed",
+                retryable=r.status_code >= 500 or is_quota,
+                error_code=code,
                 error_message=r.text[:400],
             )
         location = r.headers.get("location")
@@ -92,8 +121,8 @@ class YouTubeAdapter(Adapter):
             return PublishResult(ok=True, pending=True, stage=f"resume_at_{next_offset}")
         return PublishResult(
             ok=False,
-            retryable=r.status_code >= 500,
-            error_code="yt_upload_failed",
+            retryable=r.status_code >= 500 or r.status_code == 429,
+            error_code="token_invalid" if r.status_code == 401 else "rate_limited" if r.status_code == 429 else "yt_upload_failed",
             error_message=r.text[:400],
         )
 
@@ -101,7 +130,8 @@ class YouTubeAdapter(Adapter):
         """Convenience path used by tests and short clips; the worker uses the two-phase API."""
         if not ctx.video_path or not Path(ctx.video_path).exists():
             return PublishResult(ok=False, error_code="no_media", error_message="Local clip file missing")
-        session, init = self.start_upload(ctx)
+        video = Path(ctx.video_path)
+        session, init = self.start_upload(ctx, content_length=video.stat().st_size)
         if not session:
             return init
-        return self.upload_bytes(session, Path(ctx.video_path))
+        return self.upload_bytes(session, video)

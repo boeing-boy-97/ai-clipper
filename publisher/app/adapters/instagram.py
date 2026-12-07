@@ -29,7 +29,9 @@ class InstagramAdapter(Adapter):
                 ok=False, error_code="no_media_url",
                 error_message="Instagram needs a publicly reachable video URL",
             )
-        caption = "\n\n".join(filter(None, [ctx.caption or ctx.description, " ".join(ctx.hashtags)]))[:2200]
+        base_caption = (ctx.caption or ctx.description or "").strip()
+        missing_tags = [h for h in (ctx.hashtags or []) if h and h.lower() not in base_caption.lower()]
+        caption = "\n\n".join(filter(None, [base_caption, " ".join(missing_tags)]))[:2200]
 
         with httpx.Client(timeout=120.0) as client:
             created = client.post(

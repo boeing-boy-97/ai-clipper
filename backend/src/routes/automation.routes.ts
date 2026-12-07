@@ -20,6 +20,8 @@ const settingsSchema = z.object({
   language: z.string().max(16).optional(),
   content_type: z.string().max(32).optional(),
   keywords: z.array(z.string().max(60)).max(20).optional(),
+  privacy: z.enum(["private", "unlisted", "public"]).optional(),
+  default_hashtags: z.array(z.string().max(60)).max(20).optional(),
 }).partial();
 
 const createSchema = z.object({

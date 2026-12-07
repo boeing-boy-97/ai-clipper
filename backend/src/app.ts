@@ -70,6 +70,7 @@ export function buildApp() {
       service: "ai-clipper-api",
       storage: env.storageDriver,
       youtube_download: env.youtubeDownloadEnabled,
+      drive_download: env.driveDownloadEnabled,
       time: new Date().toISOString(),
     }),
   );
@@ -95,6 +96,7 @@ export function buildApp() {
       service: "ai-clipper-api",
       storage: env.storageDriver,
       youtube_download: env.youtubeDownloadEnabled,
+      drive_download: env.driveDownloadEnabled,
       // Which store is enforcing rate limits. `postgres` means every replica shares one budget;
       // `process` means this instance is counting alone, which is a deployment warning, not an error.
       rate_limit: rateLimitStore(),

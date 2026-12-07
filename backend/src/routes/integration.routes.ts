@@ -5,6 +5,7 @@ import {
   deleteCredential, disableCredential, listCredentials, upsertPlatformCredential,
   upsertUserCredential, verifyStoredCredential,
 } from "../services/credentialService.js";
+import { env } from "../config/env.js";
 import { supabaseAdmin } from "../config/supabase.js";
 import { audit } from "../utils/audit.js";
 import { badRequest, forbidden, notFound, serverError } from "../utils/errors.js";
@@ -45,6 +46,84 @@ integrationRoutes.get("/providers", async (req, res, next) => {
           platform_credential: creds.find((c) => c.provider === d.provider && c.scope === "platform_owner") ?? null,
           user_credential: creds.find((c) => c.provider === d.provider && c.scope === "user") ?? null,
         })),
+      },
+    });
+  } catch (e) { next(e); }
+});
+
+/** Live non-secret pipeline readiness status for UI setup checklists. */
+integrationRoutes.get("/status", async (req, res, next) => {
+  try {
+    const userId = req.user!.id;
+    const [{ data: profile }, { data: validCreds }, ytCfg, igCfg, driveCfg, { data: lastBeat }, { data: connectedAccounts }] =
+      await Promise.all([
+        supabaseAdmin.from("ac_profiles").select("role, byok_allowed").eq("id", userId).maybeSingle(),
+        supabaseAdmin
+          .from("ac_provider_credentials")
+          .select("provider, scope, owner_user_id")
+          .eq("enabled", true)
+          .eq("status", "valid"),
+        getOauthAppConfig("youtube").catch(() => null),
+        getOauthAppConfig("instagram").catch(() => null),
+        getOauthAppConfig("google_drive").catch(() => null),
+        supabaseAdmin
+          .from("ac_jobs")
+          .select("heartbeat_at, locked_by")
+          .not("heartbeat_at", "is", null)
+          .order("heartbeat_at", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        supabaseAdmin
+          .from("ac_social_accounts")
+          .select("platform, status, publishing_enabled")
+          .eq("user_id", userId)
+          .eq("status", "connected"),
+      ]);
+
+    const usable = (validCreds ?? []).filter(
+      (c) => c.scope === "platform_owner" || (profile?.byok_allowed && c.owner_user_id === userId),
+    );
+    const hasAi = (p: string, envName: string) =>
+      usable.some((c) => c.provider === p) || Boolean(process.env[envName]?.trim());
+
+    const lastHeartbeatAt = (lastBeat?.heartbeat_at as string | null) ?? null;
+    const connected = connectedAccounts ?? [];
+
+    res.json({
+      success: true,
+      data: {
+        role: profile?.role ?? "user",
+        byok_allowed: Boolean(profile?.byok_allowed),
+        api_public_url: env.apiPublicUrl,
+        storage_driver: env.storageDriver,
+        storage_bucket: env.storageDriver === "r2" ? env.r2.bucket : env.supabaseBucket,
+        encryption_key_configured: Boolean(env.credentialEncryptionKey),
+        redis_configured: Boolean(env.redisUrl),
+        youtube_api_key_configured: Boolean(env.youtubeApiKey),
+        youtube_download_enabled: env.youtubeDownloadEnabled,
+        drive_download_enabled: env.driveDownloadEnabled,
+        in_process_publisher_enabled: env.inProcessPublisher,
+        internal_scheduler_enabled: env.internalSchedulerEnabled,
+        oauth: {
+          youtube: Boolean(ytCfg?.clientId && ytCfg?.clientSecret),
+          instagram: Boolean(igCfg?.clientId && igCfg?.clientSecret),
+          google_drive: Boolean(driveCfg?.clientId && driveCfg?.clientSecret),
+        },
+        connected_accounts: {
+          youtube: connected.filter((a) => a.platform === "youtube" && a.publishing_enabled).length,
+          instagram: connected.filter((a) => a.platform === "instagram" && a.publishing_enabled).length,
+          google_drive: connected.filter((a) => a.platform === "google_drive").length,
+        },
+        ai: {
+          groq: hasAi("groq", "GROQ_API_KEY"),
+          openai: hasAi("openai", "OPENAI_API_KEY"),
+          gemini: hasAi("gemini", "GEMINI_API_KEY"),
+          anthropic: hasAi("anthropic", "ANTHROPIC_API_KEY"),
+        },
+        worker: {
+          seen: Boolean(lastHeartbeatAt),
+          last_heartbeat_at: lastHeartbeatAt,
+        },
       },
     });
   } catch (e) { next(e); }

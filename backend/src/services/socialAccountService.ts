@@ -82,6 +82,13 @@ export async function verifyAccount(accountId: string, userId: string, getToken:
       if (!res.ok) throw new Error(`YouTube responded ${res.status}`);
       const json = (await res.json()) as { items?: { snippet?: { title?: string } }[] };
       name = json.items?.[0]?.snippet?.title ?? name;
+    } else if (account.platform === "google_drive") {
+      const res = await fetch("https://www.googleapis.com/drive/v3/about?fields=user", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error(`Google Drive responded ${res.status}`);
+      const json = (await res.json()) as { user?: { emailAddress?: string } };
+      name = json.user?.emailAddress ?? name;
     } else {
       const res = await fetch(
         `https://graph.facebook.com/v21.0/${account.external_account_id}?fields=username,name&access_token=${encodeURIComponent(token)}`,

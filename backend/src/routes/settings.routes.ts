@@ -145,21 +145,29 @@ settingsRoutes.get("/effective", async (req, res, next) => {
       (c) => c.scope === "platform_owner" || (profile?.byok_allowed && c.owner_user_id === req.user!.id),
     );
 
+    const envKeyFor = (provider: string) => {
+      if (provider === "groq") return Boolean(process.env.GROQ_API_KEY?.trim());
+      if (provider === "openai") return Boolean(process.env.OPENAI_API_KEY?.trim());
+      if (provider === "gemini") return Boolean(process.env.GEMINI_API_KEY?.trim());
+      if (provider === "anthropic") return Boolean(process.env.ANTHROPIC_API_KEY?.trim());
+      return false;
+    };
+
     const resolve = (provider: string) => {
       const own = usable.find((c) => c.provider === provider && c.scope === "user");
       const platform = usable.find((c) => c.provider === provider && c.scope === "platform_owner");
-      // Documented priority: a valid user key wins, otherwise the owner key, otherwise stop.
+      // Documented priority: a valid user key wins, otherwise the owner key (DB or env), otherwise stop.
       if (own) return { provider, source: "user" as const, available: true };
-      if (platform) return { provider, source: "platform_owner" as const, available: true };
+      if (platform || envKeyFor(provider)) return { provider, source: "platform_owner" as const, available: true };
       // Explicit string, never null: the UI renders this directly and "null" reads as a bug.
       return { provider, source: "unavailable" as const, available: false };
     };
 
     const transcription = settings.transcription_provider === "platform"
-      ? (usable.some((c) => c.provider === "groq") ? "groq" : "openai")
+      ? ((usable.some((c) => c.provider === "groq") || envKeyFor("groq")) ? "groq" : "openai")
       : settings.transcription_provider;
     const analysis = settings.analysis_provider === "platform"
-      ? (usable.some((c) => c.provider === "gemini") ? "gemini" : "openai")
+      ? ((usable.some((c) => c.provider === "gemini") || envKeyFor("gemini")) ? "gemini" : "openai")
       : settings.analysis_provider;
 
     res.json({

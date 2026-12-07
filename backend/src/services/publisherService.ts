@@ -43,7 +43,7 @@ export async function claimDueJobs(workerId: string, limit = 5) {
   const now = new Date();
   const { data, error } = await supabaseAdmin
     .from("ac_publishing_jobs")
-    .select("id, status, locked_by, lease_expires_at")
+    .select("id, status, locked_by, lease_expires_at, attempt_count")
     .in("status", ["queued"])
     .or(`next_attempt_at.is.null,next_attempt_at.lte.${now.toISOString()}`)
     .order("created_at", { ascending: true })
@@ -56,13 +56,15 @@ export async function claimDueJobs(workerId: string, limit = 5) {
     // expired lease or unclaimed
     if (row.locked_by && row.lease_expires_at && new Date(row.lease_expires_at) > now) continue;
     const lease = new Date(now.getTime() + env.publisherLeaseSeconds * 1000).toISOString();
+    const nextAttempt = Number(row.attempt_count ?? 0) + 1;
     const { data: updated } = await supabaseAdmin
       .from("ac_publishing_jobs")
       .update({
         locked_by: workerId,
         lease_expires_at: lease,
         status: "publishing",
-        attempt_count: (row as { attempt_count?: number }).attempt_count ? 1 : 1,
+        attempt_count: nextAttempt,
+        next_attempt_at: null,
       })
       .eq("id", row.id)
       .eq("status", "queued")
@@ -76,6 +78,7 @@ type JobRow = {
   id: string; user_id: string; clip_id: string; social_account_id: string; platform: string;
   title: string | null; description: string | null; caption: string | null;
   hashtags: string[]; tags: string[]; privacy: "private" | "unlisted" | "public";
+  category_id?: string | null;
   attempt_count: number; max_attempts: number; external_post_id: string | null;
   /** Set by claimDueJobs; the fence for every terminal write on this job. */
   locked_by: string | null;
@@ -113,22 +116,23 @@ export async function processJob(jobId: string) {
     const adapter = getAdapter(job.platform);
     const accessToken = await getAccessToken(account.id);
 
-    // Instagram needs a URL Meta can fetch; YouTube uploads bytes in the worker.
-    const videoUrl =
-      adapter.constraints.requiresPublicUrl && clip.object_key
-        ? await storage.createDownloadUrl(clip.object_key)
-        : undefined;
+    // Provide a short-lived signed storage download URL for all platforms:
+    // Instagram passes it to Meta; YouTube downloads the bytes and performs a resumable upload.
+    const videoUrl = clip.object_key
+      ? await storage.createDownloadUrl(clip.object_key)
+      : undefined;
 
     const result = await adapter.publish({
       accessToken,
       accountId: account.external_account_id,
       videoUrl,
-      title: job.title ?? "Untitled clip",
+      title: job.title ?? clip.title ?? "Untitled clip",
       description: job.description ?? "",
       captionOrDescription: job.caption ?? job.description ?? "",
       hashtags: job.hashtags ?? [],
       tags: job.tags ?? [],
-      privacy: job.privacy,
+      privacy: job.privacy ?? "private",
+      categoryId: job.category_id ?? "22",
     });
 
     if (result.ok && result.pending) {
@@ -137,7 +141,7 @@ export async function processJob(jobId: string) {
         status: "publishing",
         external_container_id: result.containerId ?? null,
         lease_expires_at: new Date(Date.now() + env.publisherLeaseSeconds * 1000).toISOString(),
-      }).eq("id", job.id).eq("locked_by", job.locked_by ?? "");
+      }).eq("id", job.id).eq("status", "publishing").eq("locked_by", job.locked_by ?? "");
       await finishAttempt(attempt?.id, "succeeded", { stage: result.stage ?? "pending" });
       return { pending: true, container: result.containerId };
     }
@@ -154,7 +158,7 @@ export async function processJob(jobId: string) {
         last_error_code: result.errorCode ?? "publish_failed",
         last_error_message: (result.errorMessage ?? "").slice(0, 800),
         external_container_id: result.containerId ?? null,
-      }).eq("id", job.id).eq("locked_by", job.locked_by ?? "");
+      }).eq("id", job.id).eq("status", "publishing").eq("locked_by", job.locked_by ?? "");
       await finishAttempt(attempt?.id, result.retryable ? "retryable" : "failed", {
         errorCode: result.errorCode, errorMessage: result.errorMessage,
       });
@@ -175,7 +179,7 @@ export async function processJob(jobId: string) {
       next_attempt_at: null,
       last_error_code: null,
       last_error_message: null,
-    }).eq("id", job.id).eq("locked_by", job.locked_by ?? "").select("id");
+    }).eq("id", job.id).eq("status", "publishing").eq("locked_by", job.locked_by ?? "").select("id");
 
     if (fenceLost(won)) {
       logger.warn({ jobId: job.id, postId: result.externalPostId },
@@ -205,9 +209,10 @@ export async function processJob(jobId: string) {
     await supabaseAdmin.from("ac_publishing_jobs").update({
       status: isFatal ? "needs_attention" : "failed",
       locked_by: null,
+      lease_expires_at: null,
       last_error_code: isFatal ? message.toLowerCase() : "publish_exception",
       last_error_message: message.slice(0, 800),
-    }).eq("id", job.id);
+    }).eq("id", job.id).eq("status", "publishing").eq("locked_by", job.locked_by ?? "");
     await finishAttempt(attempt?.id, "failed", { errorMessage: message });
     await notify({
       userId: job.user_id ?? "",
@@ -305,4 +310,58 @@ export async function runPublisherTick(workerId: string) {
   const results = [];
   for (const id of claimed) results.push({ id, ...(await processJob(id)) });
   return { recovered: recovered.recovered, released: released.released, claimed: claimed.length, results };
+}
+
+/** Claim and publish one specific queued job owned by the caller (used by "Upload now"). */
+export async function claimAndPublishSingleJob(jobId: string, workerId: string) {
+  const now = new Date();
+  const { data: row, error } = await supabaseAdmin
+    .from("ac_publishing_jobs")
+    .select("id, status, attempt_count, external_post_id")
+    .eq("id", jobId)
+    .maybeSingle();
+  if (error) throw serverError(error.message);
+  if (!row) return { ok: false, error: "not_found" };
+  if (row.external_post_id || row.status === PUBLISHED) return { skipped: true, reason: "already published" };
+  if (row.status !== "queued") return { skipped: true, reason: `job is ${row.status}` };
+
+  const lease = new Date(now.getTime() + env.publisherLeaseSeconds * 1000).toISOString();
+  const { data: claimed } = await supabaseAdmin
+    .from("ac_publishing_jobs")
+    .update({
+      locked_by: workerId,
+      lease_expires_at: lease,
+      status: "publishing",
+      attempt_count: Number(row.attempt_count ?? 0) + 1,
+      next_attempt_at: null,
+    })
+    .eq("id", jobId)
+    .eq("status", "queued")
+    .select("id");
+  if (!claimed?.length) return { skipped: true, reason: "already claimed by another publisher" };
+  return processJob(jobId);
+}
+
+let immediateTickInFlight = false;
+
+/**
+ * Best-effort non-blocking dispatch after an immediate user approval or auto-publish handoff.
+ * Safe alongside the standalone Python publisher container because claiming is atomic and
+ * terminal writes are lease-fenced on `locked_by`.
+ */
+export function triggerImmediatePublish(reason: string): void {
+  if (!env.inProcessPublisher || immediateTickInFlight) return;
+  immediateTickInFlight = true;
+  setImmediate(async () => {
+    try {
+      const outcome = await runPublisherTick(`api-inline:${reason}:${process.pid}`);
+      if (outcome.claimed > 0) {
+        logger.info({ reason, claimed: outcome.claimed }, "in-process publish tick finished");
+      }
+    } catch (e) {
+      logger.warn({ reason, err: e instanceof Error ? e.message : e }, "in-process publish tick failed");
+    } finally {
+      immediateTickInFlight = false;
+    }
+  });
 }

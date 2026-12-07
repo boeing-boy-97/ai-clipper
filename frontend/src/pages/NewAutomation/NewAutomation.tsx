@@ -1,20 +1,45 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { api, uploadToSignedUrl } from "../../services/api";
+import {
+  automationApi,
+  integrationsApi,
+  socialApi,
+  type AutomationMode,
+  type PipelineStatus,
+  type SocialAccount,
+} from "../../services/integrations";
 import { DEFAULTS, type ClipSettings } from "../../types";
 import { Card } from "../../components/layout/Card";
 import { Button } from "../../components/forms/Button";
 import { Field } from "../../components/forms/Field";
 import { Tabs } from "../../components/navigation/Tabs";
+import { Badge } from "../../components/feedback/StatusBadge";
 import { InlineError, InlineNote } from "../../components/feedback/States";
 import "./NewAutomation.css";
 
 const YT = /(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/;
+const DRIVE = /drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?.*id=)([A-Za-z0-9_-]{8,})/;
 const ALLOWED_MIME = new Set(["video/mp4", "video/quicktime", "video/x-matroska", "video/webm", "video/x-msvideo"]);
-type Meta = { video_id: string; title: string; channel: string; thumbnail: string; duration_seconds: number | null; embed_url: string };
-type SourceKind = "upload" | "youtube";
+type Meta = {
+  video_id: string;
+  title: string;
+  channel: string;
+  thumbnail: string;
+  duration_seconds: number | null;
+  embed_url: string;
+  download_supported?: boolean;
+};
+type SourceKind = "upload" | "youtube" | "drive";
+type Privacy = "private" | "unlisted" | "public";
 
-const STEPS = ["Source video", "Clip settings", "Review & start"] as const;
+const STEPS = ["Source video", "Clip & publish settings", "Review & start"] as const;
+
+const MODE_LABELS: Record<AutomationMode, string> = {
+  manual: "Manual approval (review each clip before posting)",
+  bulk: "Queue drafts for bulk approval",
+  auto: "Auto-publish to selected channels",
+};
 
 function guessContentType(file: File): string {
   if (ALLOWED_MIME.has(file.type)) return file.type;
@@ -33,9 +58,16 @@ export default function NewAutomation() {
   const [file, setFile] = useState<File | null>(null);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [url, setUrl] = useState("");
+  const [driveUrl, setDriveUrl] = useState("");
   const [meta, setMeta] = useState<Meta | null>(null);
   const [name, setName] = useState("");
   const [settings, setSettings] = useState<ClipSettings>(DEFAULTS);
+  const [publishMode, setPublishMode] = useState<AutomationMode>("manual");
+  const [targetAccountIds, setTargetAccountIds] = useState<string[]>([]);
+  const [privacy, setPrivacy] = useState<Privacy>("private");
+  const [saveWorkflow, setSaveWorkflow] = useState(true);
+  const [accounts, setAccounts] = useState<SocialAccount[]>([]);
+  const [status, setStatus] = useState<PipelineStatus | null>(null);
   const [rights, setRights] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -43,7 +75,22 @@ export default function NewAutomation() {
   const [err, setErr] = useState<string | null>(null);
   const [urlError, setUrlError] = useState<string | null>(null);
 
+  useEffect(() => {
+    Promise.all([
+      socialApi.list().catch(() => [] as SocialAccount[]),
+      integrationsApi.status().catch(() => null),
+    ]).then(([accts, st]) => {
+      setAccounts(accts.filter((a) => a.platform !== "google_drive" && a.status === "connected" && a.publishing_enabled));
+      setStatus(st);
+    });
+  }, []);
+
   const urlValid = YT.test(url.trim());
+  const driveValid = DRIVE.test(driveUrl.trim());
+  const ytDisabled = meta?.download_supported === false || (status !== null && !status.youtube_download_enabled);
+  const driveDisabled = status !== null && !status.drive_download_enabled;
+  const driveConnected = (status?.connected_accounts.google_drive ?? 0) > 0;
+  const missingTranscription = status !== null && !status.ai.groq && !status.ai.openai;
 
   function onFilePicked(picked: File | null) {
     setErr(null);
@@ -63,20 +110,40 @@ export default function NewAutomation() {
       const m = await api.validateYoutube(url.trim());
       setMeta(m);
       if (!name) setName(m.title?.slice(0, 120) || "Untitled project");
-      setStep(1);
+      if (m.download_supported !== false) setStep(1);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not read that link");
     } finally { setChecking(false); }
   }
 
+  function toggleTarget(id: string) {
+    setTargetAccountIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }
+
   async function start() {
     if (!rights) { setErr("Confirm you have the rights to process and republish this video."); return; }
+    if (publishMode === "auto" && targetAccountIds.length === 0) {
+      setErr("Automatic publishing requires selecting at least one connected YouTube or Instagram channel.");
+      return;
+    }
     setBusy(true); setErr(null); setUploadPct(null);
+    const shouldCreateWorkflow = saveWorkflow || publishMode !== "manual" || targetAccountIds.length > 0;
+    const workflowSettings = {
+      ...settings,
+      privacy,
+      ...(settings.aspect_ratio === "9:16" ? { default_hashtags: ["#Shorts"] } : {}),
+    };
+
     try {
+      let projectId: string;
+      let sourceId: string;
+      let directJobId: string | null = null;
+
       if (sourceKind === "upload") {
         if (!file) { setErr("Choose a video file to upload."); setBusy(false); return; }
         const contentType = guessContentType(file);
         const project = await api.createProject({ name: name || "Untitled project", settings });
+        projectId = project.id;
         const signed = await api.uploadUrl({
           project_id: project.id,
           filename: file.name,
@@ -86,14 +153,42 @@ export default function NewAutomation() {
         setUploadPct(0);
         await uploadToSignedUrl(signed.url, file, signed.headers ?? {}, (f) => setUploadPct(Math.round(f * 100)));
         await api.completeUpload(project.id, signed.source_id);
-        const res = await api.startProcessing(project.id, signed.source_id, settings);
-        navigate(`/projects/${project.id}${res?.job_id ? `?job=${res.job_id}` : ""}`);
+        sourceId = signed.source_id;
+      } else if (sourceKind === "drive") {
+        if (!driveValid) { setErr("Enter a valid Google Drive file link."); setBusy(false); return; }
+        const project = await api.createProject({ name: name || "Untitled Drive project", settings });
+        projectId = project.id;
+        const res = await api.startFromDrive(project.id, driveUrl.trim(), settings, !shouldCreateWorkflow);
+        sourceId = res.source.id;
+        directJobId = res.job_id;
+      } else {
+        const project = await api.createProject({ name: name || "Untitled project", youtube_url: url.trim(), settings });
+        projectId = project.id;
+        const res = await api.startFromYoutube(project.id, url.trim(), settings, !shouldCreateWorkflow);
+        sourceId = res.source.id;
+        directJobId = res.job_id;
+      }
+
+      if (shouldCreateWorkflow) {
+        const wf = await automationApi.create({
+          name: (name || "Untitled automation").slice(0, 120),
+          project_id: projectId,
+          source_id: sourceId,
+          mode: publishMode,
+          target_account_ids: targetAccountIds,
+          settings: workflowSettings,
+          enabled: true,
+        });
+        const run = await automationApi.run(wf.id);
+        navigate(`/projects/${projectId}${run.job_id ? `?job=${run.job_id}` : ""}`);
         return;
       }
 
-      const project = await api.createProject({ name: name || "Untitled project", youtube_url: url.trim(), settings });
-      const res = await api.startFromYoutube(project.id, url.trim(), settings);
-      navigate(`/projects/${project.id}${res.job_id ? `?job=${res.job_id}` : ""}`);
+      if (!directJobId) {
+        const res = await api.startProcessing(projectId, sourceId, settings);
+        directJobId = res?.job_id ?? null;
+      }
+      navigate(`/projects/${projectId}${directJobId ? `?job=${directJobId}` : ""}`);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not start processing");
     } finally {
@@ -108,11 +203,21 @@ export default function NewAutomation() {
         <div>
           <h1 className="page-title">Create automation</h1>
           <p className="page-subtitle">
-            Upload a video file or paste a link, choose how the clips should look, and the pipeline
-            handles import, transcription, moment detection, rendering and captions.
+            Upload a video file or paste a link, choose how the clips should look, attach a YouTube
+            or Instagram destination, and the pipeline handles import, transcription, moment detection,
+            captions, rendering, and publishing.
           </p>
         </div>
       </div>
+
+      {missingTranscription && (
+        <div className="mb-4">
+          <InlineNote tone="warning">
+            No AI transcription API key (Groq or OpenAI) is detected yet. You can still upload, or{" "}
+            <Link to="/integrations">configure API keys</Link> first so jobs finish smoothly.
+          </InlineNote>
+        </div>
+      )}
 
       <ol className="steps" aria-label="Progress">
         {STEPS.map((label, i) => (
@@ -123,7 +228,7 @@ export default function NewAutomation() {
         ))}
       </ol>
 
-      {step !== 0 && (sourceKind === "youtube" ? meta : file) && (
+      {step !== 0 && (sourceKind === "youtube" ? meta : sourceKind === "drive" ? driveUrl : file) && (
         <div className="source-bar">
           {sourceKind === "youtube" && meta ? (
             <>
@@ -136,6 +241,11 @@ export default function NewAutomation() {
                 </div>
               </div>
             </>
+          ) : sourceKind === "drive" ? (
+            <div className="grow">
+              <div className="source-bar__title clamp-2">{driveUrl}</div>
+              <div className="text-xs text-muted">Google Drive import (drive.readonly)</div>
+            </div>
           ) : file ? (
             <div className="grow">
               <div className="source-bar__title">{file.name}</div>
@@ -147,7 +257,7 @@ export default function NewAutomation() {
       )}
 
       {step === 0 && (
-        <Card title="Source video" description="Upload an original video file directly to private storage, or import a YouTube link you own.">
+        <Card title="Source video" description="Upload an original video file directly to private storage, or import a YouTube or Google Drive video you own.">
           <div className="stack gap-4">
             <Tabs<SourceKind>
               ariaLabel="Source type"
@@ -156,6 +266,7 @@ export default function NewAutomation() {
               tabs={[
                 { id: "upload", label: "Upload video file" },
                 { id: "youtube", label: "YouTube link" },
+                { id: "drive", label: "Google Drive" },
               ]}
             />
 
@@ -187,8 +298,16 @@ export default function NewAutomation() {
                   </Button>
                 </div>
               </>
-            ) : (
+            ) : sourceKind === "youtube" ? (
               <>
+                {ytDisabled && (
+                  <InlineNote tone="warning">
+                    YouTube URL download is disabled on the backend (<code className="mono">YOUTUBE_DOWNLOAD_ENABLED=false</code>).
+                    Enable <code className="mono">YOUTUBE_DOWNLOAD_ENABLED=true</code> on both your API (Render) and
+                    worker service to import links directly, or switch to <strong>Upload video file</strong>.
+                  </InlineNote>
+                )}
+
                 <Field label="YouTube URL" htmlFor="yt-url" required error={urlError}
                   hint="Watch, Shorts and youtu.be links are all accepted.">
                   <input
@@ -206,6 +325,9 @@ export default function NewAutomation() {
                   <Button variant="primary" onClick={previewSource} disabled={checking || !url.trim()} loading={checking}>
                     {checking ? "Reading video…" : "Read video details"}
                   </Button>
+                  {meta && meta.download_supported !== false && (
+                    <Button onClick={() => setStep(1)}>Continue</Button>
+                  )}
                 </div>
 
                 <InlineError>{err}</InlineError>
@@ -228,15 +350,57 @@ export default function NewAutomation() {
                   — the confirmation on the last step is recorded with the job.
                 </InlineNote>
               </>
+            ) : (
+              <>
+                {driveDisabled && (
+                  <InlineNote tone="warning">
+                    Google Drive import is currently disabled (<code className="mono">DRIVE_DOWNLOAD_ENABLED=false</code>).
+                    Enable <code className="mono">DRIVE_DOWNLOAD_ENABLED=true</code> on both the API and worker to use Drive imports.
+                  </InlineNote>
+                )}
+                {!driveDisabled && !driveConnected && (
+                  <InlineNote tone="warning">
+                    Connect your Google Drive account first in <Link to="/social-accounts">Social accounts</Link> (read-only access).
+                  </InlineNote>
+                )}
+                <Field
+                  label="Google Drive file link"
+                  htmlFor="drive-url"
+                  required
+                  hint="Paste a Google Drive video URL (e.g. https://drive.google.com/file/d/…/view)."
+                >
+                  <input
+                    id="drive-url"
+                    className="input"
+                    value={driveUrl}
+                    onChange={(e) => {
+                      setDriveUrl(e.target.value);
+                      if (!name && DRIVE.test(e.target.value.trim())) setName("Google Drive video");
+                    }}
+                    placeholder="https://drive.google.com/file/d/…/view"
+                    inputMode="url"
+                  />
+                </Field>
+                <InlineError>{err}</InlineError>
+                <div className="row gap-2 row--wrap">
+                  <Button
+                    variant="primary"
+                    disabled={!driveValid || driveDisabled || !driveConnected}
+                    onClick={() => setStep(1)}
+                  >
+                    Continue
+                  </Button>
+                </div>
+              </>
             )}
           </div>
         </Card>
       )}
 
       {step === 1 && (
-        <Card title="Clip settings" description="Sensible defaults — adjust only what matters for this video.">
+        <Card title="Clip & publishing settings" description="Configure the generated vertical Shorts and optionally connect a YouTube or Instagram destination.">
           <div className="stack gap-5">
-            <Field label="Project name" htmlFor="proj-name" required>
+            <Field label="Automation / project name" htmlFor="proj-name" required>
               <input id="proj-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
             </Field>
 
@@ -260,7 +424,7 @@ export default function NewAutomation() {
               <Field label="Format" htmlFor="aspect">
                 <select id="aspect" className="select" value={settings.aspect_ratio}
                   onChange={(e) => setSettings({ ...settings, aspect_ratio: e.target.value as ClipSettings["aspect_ratio"] })}>
-                  <option value="9:16">Vertical 9:16</option>
+                  <option value="9:16">Vertical 9:16 (YouTube Shorts)</option>
                   <option value="1:1">Square 1:1</option>
                   <option value="16:9">Landscape 16:9</option>
                 </select>
@@ -295,6 +459,65 @@ export default function NewAutomation() {
                 </select>
               </Field>
             </div>
+
+            <div className="grid grid--2">
+              <Field label="Publishing mode" htmlFor="pub-mode" hint="Controls what happens right after the worker renders your clips.">
+                <select id="pub-mode" className="select" value={publishMode}
+                  onChange={(e) => setPublishMode(e.target.value as AutomationMode)}>
+                  <option value="manual">Manual approval (review every Short)</option>
+                  <option value="bulk">Bulk approval (queue all rendered Shorts)</option>
+                  <option value="auto">Auto-publish to YouTube / Instagram</option>
+                </select>
+              </Field>
+              <Field label="YouTube privacy" htmlFor="yt-privacy" hint="Start with Private or Unlisted when testing a new channel.">
+                <select id="yt-privacy" className="select" value={privacy}
+                  onChange={(e) => setPrivacy(e.target.value as Privacy)}>
+                  <option value="private">Private</option>
+                  <option value="unlisted">Unlisted</option>
+                  <option value="public">Public</option>
+                </select>
+              </Field>
+            </div>
+
+            <Field
+              label="Target channels (optional for manual, required for auto-publish)"
+              htmlFor="target-channels"
+              hint={accounts.length
+                ? "Rendered Shorts will be handed straight to the publishing queue for these channels."
+                : "No publishing channels connected yet — you can connect YouTube in Social accounts anytime."}
+            >
+              {accounts.length === 0 ? (
+                <div className="row gap-2 row--wrap">
+                  <Link className="btn btn--secondary btn--sm" to="/social-accounts">Connect YouTube channel</Link>
+                </div>
+              ) : (
+                <div id="target-channels" className="stack gap-2">
+                  {accounts.map((a) => (
+                    <label key={a.id} className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={targetAccountIds.includes(a.id)}
+                        onChange={() => toggleTarget(a.id)}
+                      />
+                      <span>
+                        <Badge tone="info">{a.platform}</Badge>{" "}
+                        {a.display_name ?? a.username ?? a.external_account_id}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </Field>
+
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={saveWorkflow || publishMode !== "manual" || targetAccountIds.length > 0}
+                disabled={publishMode !== "manual" || targetAccountIds.length > 0}
+                onChange={(e) => setSaveWorkflow(e.target.checked)}
+              />
+              <span>Save as a reusable automation in Automations (keeps checkpoint history and publishing hand-off).</span>
+            </label>
 
             <div>
               <button className="link-toggle" type="button" onClick={() => setAdvanced((v) => !v)}>
@@ -343,13 +566,34 @@ export default function NewAutomation() {
             )}
 
             <dl className="summary">
-              <div><dt>Project</dt><dd>{name || "Untitled project"}</dd></div>
-              <div><dt>Source</dt><dd>{sourceKind === "upload" ? `Upload (${file?.name ?? ""})` : "YouTube link"}</dd></div>
+              <div><dt>Automation</dt><dd>{name || "Untitled project"}</dd></div>
+              <div>
+                <dt>Source</dt>
+                <dd>
+                  {sourceKind === "upload"
+                    ? `Upload (${file?.name ?? ""})`
+                    : sourceKind === "drive"
+                      ? "Google Drive link"
+                      : "YouTube link"}
+                </dd>
+              </div>
               <div><dt>Clips</dt><dd>{settings.clip_count} × {settings.min_duration}–{settings.max_duration}s</dd></div>
               <div><dt>Format</dt><dd>{settings.aspect_ratio} · {settings.captions ? `${settings.caption_style} captions` : "no captions"}</dd></div>
               <div><dt>Language</dt><dd>{settings.language === "auto" ? "Auto-detect" : settings.language}</dd></div>
-              <div><dt>Publishing</dt><dd>Manual approval (nothing posts automatically)</dd></div>
+              <div>
+                <dt>Publishing</dt>
+                <dd>
+                  {MODE_LABELS[publishMode]}
+                  {targetAccountIds.length > 0 ? ` · ${targetAccountIds.length} channel(s) · ${privacy}` : ""}
+                </dd>
+              </div>
             </dl>
+
+            {publishMode === "auto" && targetAccountIds.length === 0 && (
+              <InlineNote tone="warning">
+                Go back to Step 2 and select at least one connected YouTube or Instagram channel, or switch publishing mode to Manual approval.
+              </InlineNote>
+            )}
 
             <label className="checkbox-row">
               <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} />
@@ -366,8 +610,13 @@ export default function NewAutomation() {
 
             <div className="row row--between gap-3 row--wrap">
               <Button onClick={() => setStep(1)} disabled={busy}>Back</Button>
-              <Button variant="primary" onClick={start} disabled={busy || !rights} loading={busy}>
-                {uploadPct !== null ? `Uploading ${uploadPct}%…` : busy ? "Starting pipeline…" : "Start processing"}
+              <Button
+                variant="primary"
+                onClick={start}
+                disabled={busy || !rights || (publishMode === "auto" && targetAccountIds.length === 0)}
+                loading={busy}
+              >
+                {uploadPct !== null ? `Uploading ${uploadPct}%…` : busy ? "Starting pipeline…" : "Start automation"}
               </Button>
             </div>
           </div>

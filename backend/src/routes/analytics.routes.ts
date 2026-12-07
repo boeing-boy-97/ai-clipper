@@ -72,6 +72,15 @@ analyticsRoutes.get("/posts", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+function readMetric(metrics: Record<string, unknown> | null | undefined, ...keys: string[]): number {
+  if (!metrics) return 0;
+  for (const k of keys) {
+    const n = Number(metrics[k]);
+    if (Number.isFinite(n)) return n;
+  }
+  return 0;
+}
+
 analyticsRoutes.get("/top-performing", async (req, res, next) => {
   try {
     const { data, error } = await supabaseAdmin
@@ -84,7 +93,10 @@ analyticsRoutes.get("/top-performing", async (req, res, next) => {
     const scored = (data ?? [])
       .map((m) => ({
         ...m,
-        engagement: Number(m.metrics?.likes ?? 0) + Number(m.metrics?.comments ?? 0) + Number(m.metrics?.shares ?? 0),
+        engagement:
+          readMetric(m.metrics, "likes", "likeCount") +
+          readMetric(m.metrics, "comments", "commentCount") +
+          readMetric(m.metrics, "shares", "shareCount"),
       }))
       .sort((a, b) => b.engagement - a.engagement)
       .slice(0, 10);
@@ -101,9 +113,9 @@ analyticsRoutes.get("/platform-comparison", async (req, res, next) => {
     for (const row of data ?? []) {
       const p = (byPlatform[row.platform] ??= { posts: 0, likes: 0, comments: 0, views: 0 });
       p.posts += 1;
-      p.likes += Number(row.metrics?.likes ?? 0);
-      p.comments += Number(row.metrics?.comments ?? 0);
-      p.views += Number(row.metrics?.views ?? 0);
+      p.likes += readMetric(row.metrics, "likes", "likeCount");
+      p.comments += readMetric(row.metrics, "comments", "commentCount");
+      p.views += readMetric(row.metrics, "views", "viewCount", "plays");
     }
     res.json({ success: true, data: byPlatform });
   } catch (e) { next(e); }

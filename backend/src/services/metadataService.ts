@@ -1,4 +1,5 @@
 import { env } from "../config/env.js";
+import { supabaseAdmin } from "../config/supabase.js";
 import { logger } from "../utils/logger.js";
 import { resolveCredential } from "./credentialService.js";
 
@@ -30,7 +31,7 @@ const LIMITS = {
   tiktok: { caption: 2200, hashtags: 20 },
 } as const;
 
-type ClipInput = { id?: string; title?: string | null; caption_text?: string | null };
+type ClipInput = { id?: string; title?: string | null; caption_text?: string | null; aspect_ratio?: string | null };
 
 function clamp(text: unknown, limit: number): string {
   const value = String(text ?? "").replace(/\s+/g, " ").trim();
@@ -91,10 +92,11 @@ Rules:
 - Output JSON only.`;
 
 function buildPrompt(clip: ClipInput, platforms: Platform[], language: string): string {
+  const isVerticalShort = clip.aspect_ratio === "9:16" && platforms.includes("youtube");
   return `${SYSTEM}
 
 Language for all copy: ${language}
-Platforms to include: ${platforms.join(", ")}
+Platforms to include: ${platforms.join(", ")}${isVerticalShort ? "\nYouTube format: 9:16 vertical Short — include #Shorts in youtube.hashtags and keep the title punchy for Shorts feed." : ""}
 
 Working title: ${clip.title ?? ""}
 CLIP TRANSCRIPT:
@@ -109,10 +111,10 @@ Respond with JSON in this exact shape (omit platforms that were not requested):
 }
 
 /** Minimal Gemini JSON call. Returns null on any failure so the caller can fall back. */
-async function callGemini(prompt: string, apiKey?: string): Promise<Record<string, unknown> | null> {
+async function callGemini(prompt: string, apiKey?: string, modelOverride?: string | null): Promise<Record<string, unknown> | null> {
   const key = apiKey ?? process.env.GEMINI_API_KEY ?? "";
   if (!key) return null;
-  const model = process.env.GEMINI_MODEL ?? "gemini-2.0-flash";
+  const model = modelOverride || process.env.GEMINI_MODEL || "gemini-2.5-flash";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
   try {
     const res = await fetch(`${url}?key=${encodeURIComponent(key)}`, {
@@ -148,19 +150,34 @@ export async function suggestMetadata(input: {
   const language = input.language ?? "en";
 
   let apiKey = process.env.GEMINI_API_KEY ?? "";
-  if (!apiKey && input.userId) {
+  let modelOverride: string | null = null;
+  if (input.userId) {
+    if (!apiKey) {
+      try {
+        const resolved = await resolveCredential(input.userId, "gemini");
+        if (resolved?.secret) apiKey = resolved.secret;
+      } catch (e) {
+        logger.warn({ err: e instanceof Error ? e.message : e }, "could not resolve stored gemini credential");
+      }
+    }
     try {
-      const resolved = await resolveCredential(input.userId, "gemini");
-      if (resolved?.secret) apiKey = resolved.secret;
-    } catch (e) {
-      logger.warn({ err: e instanceof Error ? e.message : e }, "could not resolve stored gemini credential");
+      const { data: userSettings } = await supabaseAdmin
+        .from("ac_user_settings")
+        .select("analysis_model")
+        .eq("user_id", input.userId)
+        .maybeSingle();
+      if (userSettings?.analysis_model && typeof userSettings.analysis_model === "string") {
+        modelOverride = userSettings.analysis_model.trim() || null;
+      }
+    } catch {
+      // ignore if user settings table/row unavailable; default model applies
     }
   }
 
   // No key at all: skip the round trip, but still say why.
   if (!apiKey) return fallbackMetadata(clip, platforms);
 
-  const raw = await callGemini(buildPrompt(clip, platforms, language), apiKey);
+  const raw = await callGemini(buildPrompt(clip, platforms, language), apiKey, modelOverride);
   if (!raw) return fallbackMetadata(clip, platforms);
 
   const out: MetadataSuggestion = { source: "ai" };

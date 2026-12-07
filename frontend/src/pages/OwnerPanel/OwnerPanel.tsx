@@ -19,6 +19,13 @@ type OauthApp = {
 const SCOPES: Record<string, string[]> = {
   youtube: ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"],
   instagram: ["instagram_basic", "instagram_content_publish", "pages_show_list", "pages_read_engagement", "business_management"],
+  google_drive: ["https://www.googleapis.com/auth/drive.readonly"],
+};
+
+const CALLBACK_SEGMENT: Record<string, string> = {
+  youtube: "youtube",
+  instagram: "instagram",
+  google_drive: "google-drive",
 };
 
 /**
@@ -32,6 +39,8 @@ export default function OwnerPanel() {
   const [err, setErr] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [draft, setDraft] = useState({ provider: "youtube", client_id: "", client_secret: "", redirect_uri: "" });
+  const [apiPublicUrl, setApiPublicUrl] = useState("");
+  const [tickBusy, setTickBusy] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
 
@@ -74,7 +83,19 @@ export default function OwnerPanel() {
       const providers = await integrationsApi.providers();
       setRole(providers.role);
       if (providers.role === "owner" || providers.role === "admin") {
-        setApps(await apiCall<OauthApp[]>("/integrations/oauth-apps"));
+        const [oauthApps, st] = await Promise.all([
+          apiCall<OauthApp[]>("/integrations/oauth-apps"),
+          integrationsApi.status().catch(() => null),
+        ]);
+        setApps(oauthApps);
+        if (st?.api_public_url) {
+          setApiPublicUrl(st.api_public_url);
+          setDraft((prev) =>
+            prev.redirect_uri
+              ? prev
+              : { ...prev, redirect_uri: `${st.api_public_url}/api/v1/social/${CALLBACK_SEGMENT[prev.provider] ?? prev.provider}/callback` },
+          );
+        }
         await loadOps();
       }
       setErr(null);
@@ -184,9 +205,19 @@ export default function OwnerPanel() {
         <div className="oauth-form">
           <Field label="Platform" htmlFor="oa-provider">
             <select id="oa-provider" className="select" value={draft.provider}
-              onChange={(e) => setDraft({ ...draft, provider: e.target.value })}>
-              <option value="youtube">YouTube (Google Cloud)</option>
-              <option value="instagram">Instagram (Meta app)</option>
+              onChange={(e) => {
+                const next = e.target.value;
+                setDraft({
+                  ...draft,
+                  provider: next,
+                  redirect_uri: apiPublicUrl
+                    ? `${apiPublicUrl}/api/v1/social/${CALLBACK_SEGMENT[next] ?? next}/callback`
+                    : draft.redirect_uri,
+                });
+              }}>
+              <option value="youtube">YouTube (Google Cloud — Shorts upload)</option>
+              <option value="google_drive">Google Drive (Google Cloud — read-only import)</option>
+              <option value="instagram">Instagram (Meta app — Reels upload)</option>
             </select>
           </Field>
           <Field label="Client ID" htmlFor="oa-client" required>
@@ -199,7 +230,7 @@ export default function OwnerPanel() {
           </Field>
           <Field label="Redirect URI" htmlFor="oa-redirect" required
             error={invalid && !draft.redirect_uri.trim() ? "Redirect URI is required." : null}
-            hint={`Must match the platform console exactly, e.g. https://api.yourdomain.com/api/v1/social/${draft.provider}/callback`}>
+            hint={`Copy this exact URL into your OAuth provider console: ${apiPublicUrl || "https://your-api.onrender.com"}/api/v1/social/${CALLBACK_SEGMENT[draft.provider] ?? draft.provider}/callback`}>
             <input id="oa-redirect" className="input" autoComplete="off" value={draft.redirect_uri}
               onChange={(e) => setDraft({ ...draft, redirect_uri: e.target.value })} />
           </Field>
@@ -216,7 +247,45 @@ export default function OwnerPanel() {
         className="mt-4"
         title="System health"
         description="Measured at request time — no cached or estimated values."
-        actions={<Button size="sm" onClick={() => loadOps(search)}>Refresh</Button>}
+        actions={
+          <div className="row gap-2 row--wrap">
+            <Button
+              size="sm"
+              loading={tickBusy === "pub"}
+              disabled={tickBusy !== null}
+              onClick={async () => {
+                setTickBusy("pub"); setOpsError(null); setNotice(null);
+                try {
+                  const r = await adminApi.runPublishingTick();
+                  setNotice(`Publishing tick complete: released ${r.released}, uploaded/claimed ${r.claimed}, recovered ${r.recovered}.`);
+                  await loadOps(search);
+                } catch (e) {
+                  setOpsError(e instanceof Error ? e.message : "Publishing tick failed");
+                } finally { setTickBusy(null); }
+              }}
+            >
+              Run publishing tick
+            </Button>
+            <Button
+              size="sm"
+              loading={tickBusy === "auto"}
+              disabled={tickBusy !== null}
+              onClick={async () => {
+                setTickBusy("auto"); setOpsError(null); setNotice(null);
+                try {
+                  const r = await adminApi.runAutomationTick();
+                  setNotice(`Automation tick complete: ${r.due} due, ${r.started.length} started, ${r.skipped.length} skipped.`);
+                  await loadOps(search);
+                } catch (e) {
+                  setOpsError(e instanceof Error ? e.message : "Automation tick failed");
+                } finally { setTickBusy(null); }
+              }}
+            >
+              Run due automations
+            </Button>
+            <Button size="sm" onClick={() => loadOps(search)}>Refresh</Button>
+          </div>
+        }
       >
         <InlineError>{opsError}</InlineError>
         {!health ? (
