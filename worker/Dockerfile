@@ -1,5 +1,8 @@
-# Python processing worker — NEEDS ffmpeg + ffprobe + fonts for burned-in captions.
+# Python processing worker — includes ffmpeg, ffprobe, fonts for burned-in captions,
+# and yt-dlp[default,deno] (with JS runtime for authorized YouTube downloads).
 FROM python:3.11-slim
+
+ARG INSTALL_LOCAL_WHISPER=false
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ffmpeg fonts-dejavu-core curl ca-certificates \
@@ -10,11 +13,20 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     TEMP_STORAGE_PATH=/tmp/ai-clipper
 
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements-local.txt ./
+RUN pip install --no-cache-dir -r requirements.txt \
+    && if [ "$INSTALL_LOCAL_WHISPER" = "true" ]; then \
+         pip install --no-cache-dir -r requirements-local.txt; \
+       fi
 
 COPY app ./app
 COPY pyproject.toml ./
+
+# Fail image build immediately if media binaries or core Python deps are broken.
+RUN ffmpeg -version | head -n 1 \
+    && ffprobe -version | head -n 1 \
+    && deno --version | head -n 1 \
+    && python -c "import yt_dlp, yt_dlp_ejs, httpx, tenacity, cryptography, boto3, redis; print('yt-dlp', yt_dlp.version.__version__)"
 
 RUN mkdir -p /tmp/ai-clipper && useradd -m worker && chown -R worker /tmp/ai-clipper
 USER worker

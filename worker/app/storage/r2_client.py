@@ -5,10 +5,15 @@ import logging
 from pathlib import Path
 
 import httpx
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from app.config import CONFIG, supabase_auth_headers
 
 log = logging.getLogger(__name__)
+
+
+def _is_retryable_storage_error(exc: BaseException) -> bool:
+    return isinstance(exc, StorageError) and exc.retryable
 
 
 class Storage:
@@ -38,19 +43,30 @@ class Storage:
             )
 
     # ── upload / download ─────────────────────────────────────────
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=1, max=8),
+        retry=retry_if_exception(_is_retryable_storage_error),
+        reraise=True,
+    )
     def upload(self, local_path: Path, key: str, content_type: str) -> str:
         if self.driver == "r2":
             extra = {"ContentType": content_type, "CacheControl": "private, max-age=0"}
             self._s3.upload_file(str(local_path), self.bucket, key, ExtraArgs=extra)
             return key
-        with local_path.open("rb") as fh:
-            r = self._http.post(
-                f"/object/{self.bucket}/{key}",
-                content=fh,
-                headers={"Content-Type": content_type, "x-upsert": "true"},
-            )
+        try:
+            with local_path.open("rb") as fh:
+                r = self._http.post(
+                    f"/object/{self.bucket}/{key}",
+                    content=fh,
+                    headers={"Content-Type": content_type, "x-upsert": "true"},
+                )
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as exc:
+            raise StorageError(f"Supabase upload network error: {type(exc).__name__}: {exc}", retryable=True) from exc
+        if r.status_code in {408, 429} or r.status_code >= 500:
+            raise StorageError(f"Supabase upload failed: {r.status_code} {r.text[:200]}", retryable=True)
         if r.status_code >= 400:
-            raise StorageError(f"Supabase upload failed: {r.status_code} {r.text[:200]}")
+            raise StorageError(f"Supabase upload failed: {r.status_code} {r.text[:200]}", retryable=False)
         return key
 
     def download(self, key: str, dest: Path) -> Path:
@@ -100,7 +116,9 @@ class Storage:
 
 
 class StorageError(RuntimeError):
-    pass
+    def __init__(self, message: str, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.retryable = retryable
 
 
 storage = Storage()

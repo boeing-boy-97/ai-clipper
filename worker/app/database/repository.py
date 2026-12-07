@@ -16,16 +16,21 @@ log = logging.getLogger(__name__)
 _HEARTBEAT_TABLE_MISSING_RETRY_SECONDS = 300.0
 
 
+def _iso_utc(dt: datetime) -> str:
+    """Format a UTC timestamp with trailing `Z` so PostgREST query params never contain `+00:00`."""
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
 def _iso_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return _iso_utc(datetime.now(timezone.utc))
 
 
 def _iso_in_seconds(seconds: int) -> str:
-    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()
+    return _iso_utc(datetime.now(timezone.utc) + timedelta(seconds=seconds))
 
 
 def _iso_minutes_ago(minutes: int) -> str:
-    return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+    return _iso_utc(datetime.now(timezone.utc) - timedelta(minutes=minutes))
 
 
 def _is_retryable_http_error(exc: BaseException) -> bool:
@@ -90,6 +95,7 @@ class Repository:
         }
         self.client = httpx.Client(base_url=self.base, headers=self.headers, timeout=30.0)
         self._heartbeat_table_missing_until = 0.0
+        self._heartbeat_logged_once = False
 
     # ── generic helpers ───────────────────────────────────────────
     @retry(
@@ -153,6 +159,24 @@ class Repository:
     def delete(self, table: str, match: dict[str, str]) -> None:
         self._request("DELETE", f"/{table}", params=match)
 
+    def count_queued_jobs(self) -> int:
+        """Return count of currently queued or retrying jobs (non-destructive)."""
+        rows = self.select(
+            "ac_jobs",
+            {"status": "in.(queued,retrying)", "select": "id", "limit": "500"},
+        )
+        return len(rows)
+
+    def probe_heartbeat_table(self) -> tuple[bool, str | None]:
+        """Verify migration 012 `ac_worker_heartbeats` is accessible."""
+        try:
+            r = self.client.request("GET", "/ac_worker_heartbeats", params={"select": "worker_id", "limit": "1"})
+            if r.status_code < 400:
+                return True, None
+            return False, f"ac_worker_heartbeats returned HTTP {r.status_code}"
+        except Exception as exc:  # noqa: BLE001
+            return False, f"ac_worker_heartbeats check failed: {type(exc).__name__}"
+
     # ── worker liveness heartbeat (graceful if migration 012 not applied) ──
     def upsert_worker_heartbeat(
         self,
@@ -208,6 +232,16 @@ class Repository:
                 headers={"Prefer": "resolution=merge-duplicates,return=minimal"},
                 json=payload,
             )
+            if not self._heartbeat_logged_once:
+                self._heartbeat_logged_once = True
+                log.info(
+                    "worker heartbeat registered in ac_worker_heartbeats worker_id=%s status=%s ffmpeg=%s storage=%s queue=%s",
+                    worker_id,
+                    status,
+                    ffmpeg_available,
+                    storage_ready,
+                    queue_connected,
+                )
             return True
         except httpx.HTTPStatusError as exc:
             body = (exc.response.text or "").lower()

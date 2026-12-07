@@ -249,7 +249,7 @@ class Config:
     worker_id: str = _clean("WORKER_ID") or _default_worker_id()
 
     # AI providers
-    transcriber: str = _clean("TRANSCRIBE_PROVIDER", "groq")
+    transcriber: str = _clean("TRANSCRIBE_PROVIDER", "openai")
     groq_api_key: str = _clean("GROQ_API_KEY")
     openai_api_key: str = _clean("OPENAI_API_KEY")
     local_whisper_model: str = _clean("LOCAL_WHISPER_MODEL", "small")
@@ -319,21 +319,13 @@ def validate() -> list[str]:
     if CONFIG.transcriber not in {"groq", "openai", "local"}:
         problems.append("TRANSCRIBE_PROVIDER must be groq, openai, or local")
     if (
-        CONFIG.transcriber == "groq"
+        CONFIG.transcriber in {"groq", "openai"}
         and not CONFIG.groq_api_key
         and not CONFIG.openai_api_key
         and not CONFIG.credential_encryption_key
     ):
         problems.append(
-            "No transcription key: set GROQ_API_KEY, OPENAI_API_KEY, or CREDENTIAL_ENCRYPTION_KEY (with /integrations keys)"
-        )
-    if (
-        CONFIG.transcriber == "openai"
-        and not CONFIG.openai_api_key
-        and not CONFIG.credential_encryption_key
-    ):
-        problems.append(
-            "TRANSCRIBE_PROVIDER=openai requires OPENAI_API_KEY or CREDENTIAL_ENCRYPTION_KEY (with /integrations keys)"
+            "No transcription key: set OPENAI_API_KEY, GROQ_API_KEY, or CREDENTIAL_ENCRYPTION_KEY (with /integrations keys)"
         )
     if not CONFIG.queue_channel:
         problems.append("QUEUE_CHANNEL must be a non-empty Redis channel name (default: ac:jobs:new)")
