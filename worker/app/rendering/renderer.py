@@ -12,7 +12,25 @@ from pathlib import Path
 
 from app.config import CONFIG
 from app.media.probe import MediaError
-from app.rendering.cropper import SAFE_LAYOUTS, build_layout_graph, output_size
+from app.rendering.cropper import (
+    SAFE_LAYOUTS,
+    SAFE_SPEAKER_CORNERS,
+    build_layout_graph,
+    output_size,
+    write_layout_sidecar,
+)
+from app.rendering.effects import (
+    SAFE_COLOR_GRADES,
+    SAFE_WATERMARK_POSITIONS,
+    audio_master_filter,
+    clamp_subtitle_trim,
+)
+from app.rendering.punch_in import (
+    build_punch_in_filter,
+    clamp_zoom,
+    extract_audio_beats,
+    extract_transcript_beats,
+)
 from app.rendering.subtitles import (
     SAFE_CAPTION_STYLES,
     clip_segments,
@@ -20,6 +38,7 @@ from app.rendering.subtitles import (
     cues_from_custom_text,
     write_ass,
     write_srt,
+    write_vtt,
 )
 
 log = logging.getLogger(__name__)
@@ -75,12 +94,36 @@ def build_ffmpeg_command(
     ass_path: Path | None = None,
     edit_segments: list[dict] | None = None,
     has_audio: bool = True,
+    speaker_corner: str = "bottom_right",
+    source_subtitle_trim: float = 0.0,
+    color_grade: str | None = None,
+    fade_edges: bool = False,
+    punch_in_beats: list[float] | None = None,
+    punch_in_zoom: float = 1.12,
+    audio_normalize: bool = True,
+    target_lufs: float = -16.0,
 ) -> tuple[list[str], float]:
-    """Pure FFmpeg command builder so multi-layout and multi-segment graphs are unit-testable."""
+    """Pure FFmpeg command builder so multi-layout, punch-in, effects & multi-segment graphs are unit-testable."""
     aspect_ratio = aspect_ratio if aspect_ratio in SAFE_ASPECTS else "9:16"
     mode = layout_mode if layout_mode in SAFE_LAYOUTS and layout_mode != "auto" else "crop"
+    corner = speaker_corner if speaker_corner in SAFE_SPEAKER_CORNERS else "bottom_right"
+    grade = (color_grade or "none").strip().lower()
+    if grade not in SAFE_COLOR_GRADES:
+        grade = "none"
+    sub_trim = clamp_subtitle_trim(source_subtitle_trim)
     ass_filter = f"ass={_escape_filter_path(ass_path)}" if ass_path else None
-    audio_filter = "loudnorm=I=-16:TP=-1.5:LRA=11"
+    w, h = output_size(aspect_ratio)
+    p_filter = (
+        build_punch_in_filter(
+            width=w,
+            height=h,
+            beats=punch_in_beats,
+            max_zoom=clamp_zoom(punch_in_zoom),
+            crop_bias=crop_bias,
+        )
+        if mode == "crop" and punch_in_beats
+        else None
+    )
 
     multi = normalize_edit_segments(edit_segments)
     if len(multi) >= 2:
@@ -90,6 +133,12 @@ def build_ffmpeg_command(
         if total_duration > 195:
             raise MediaError("Combined clip duration cannot exceed 195 seconds")
 
+        audio_filter = audio_master_filter(
+            normalize=audio_normalize,
+            target_lufs=target_lufs,
+            fade_edges=fade_edges,
+            duration_seconds=total_duration,
+        )
         parts: list[str] = []
         concat_inputs: list[str] = []
         for idx, seg in enumerate(multi):
@@ -103,7 +152,10 @@ def build_ffmpeg_command(
 
         if has_audio:
             parts.append(f"{''.join(concat_inputs)}concat=n={len(multi)}:v=1:a=1[vcat][acat]")
-            parts.append(f"[acat]{audio_filter}[aout]")
+            if audio_filter:
+                parts.append(f"[acat]{audio_filter}[aout]")
+            else:
+                parts.append("[acat]anull[aout]")
         else:
             parts.append(f"{''.join(concat_inputs)}concat=n={len(multi)}:v=1:a=0[vcat]")
 
@@ -114,6 +166,12 @@ def build_ffmpeg_command(
             layout_mode=mode,
             crop_bias=crop_bias,
             ass_filter=ass_filter,
+            speaker_corner=corner,
+            source_subtitle_trim=sub_trim,
+            color_grade=grade,
+            fade_edges=fade_edges,
+            duration_seconds=total_duration,
+            punch_in_filter=p_filter,
         )
         if is_complex:
             parts.append(layout_expr)
@@ -141,6 +199,12 @@ def build_ffmpeg_command(
     if duration <= 1:
         raise MediaError("Requested clip duration is too short")
 
+    audio_filter = audio_master_filter(
+        normalize=audio_normalize,
+        target_lufs=target_lufs,
+        fade_edges=fade_edges,
+        duration_seconds=duration,
+    )
     layout_expr, is_complex = build_layout_graph(
         input_label="[0:v]",
         output_label="[vout]",
@@ -148,6 +212,12 @@ def build_ffmpeg_command(
         layout_mode=mode,
         crop_bias=crop_bias,
         ass_filter=ass_filter,
+        speaker_corner=corner,
+        source_subtitle_trim=sub_trim,
+        color_grade=grade,
+        fade_edges=fade_edges,
+        duration_seconds=duration,
+        punch_in_filter=p_filter,
     )
 
     cmd = [
@@ -157,10 +227,12 @@ def build_ffmpeg_command(
     if is_complex:
         cmd.extend(["-filter_complex", layout_expr, "-map", "[vout]"])
         if has_audio:
-            cmd.extend(["-map", "0:a?", "-af", audio_filter])
+            cmd.extend(["-map", "0:a?"])
+            if audio_filter:
+                cmd.extend(["-af", audio_filter])
     else:
         cmd.extend(["-vf", layout_expr])
-        if has_audio:
+        if has_audio and audio_filter:
             cmd.extend(["-af", audio_filter])
     cmd.extend(_encode_args(has_audio=has_audio))
     cmd.append(str(dest))
@@ -207,9 +279,22 @@ def render_clip(
     hook_text = (opts.get("hook_text") or "").strip() or None
     hook_duration = float(opts.get("hook_duration") or 3.5)
     edit_segments = normalize_edit_segments(opts.get("edit_segments"))
+    speaker_corner = str(opts.get("speaker_corner") or "bottom_right").strip().lower()
+    color_grade = str(opts.get("color_grade") or "none").strip().lower()
+    fade_edges = bool(opts.get("fade_edges", False))
+    source_subtitle_trim = clamp_subtitle_trim(opts.get("source_subtitle_trim")) if captions else 0.0
+    audio_normalize = bool(opts.get("audio_normalize", True))
+    target_lufs = float(opts.get("target_lufs") or -16.0)
+    watermark_text = (opts.get("watermark_text") or "").strip()[:48] or None
+    watermark_pos = str(opts.get("watermark_position") or "top_right").strip().lower()
+    if watermark_pos not in SAFE_WATERMARK_POSITIONS:
+        watermark_pos = "top_right"
+    punch_in_enabled = bool(opts.get("punch_in", False))
+    punch_in_zoom = clamp_zoom(opts.get("punch_in_zoom"))
 
     width, height = output_size(aspect_ratio)
     srt_path = dest.with_suffix(".srt")
+    vtt_path = dest.with_suffix(".vtt")
 
     if len(edit_segments) >= 2:
         expected_dur = sum(s["end"] - s["start"] for s in edit_segments)
@@ -227,14 +312,20 @@ def render_clip(
         cues = base_cues
 
     ass_path: Path | None = None
-    # Burn ASS when captions are enabled with cues OR when a hook text overlay is requested
-    need_ass = (captions and bool(cues)) or bool(hook_text)
+    # Burn ASS when captions are enabled with cues, hook text is set, or a watermark tag is requested
+    need_ass = (captions and bool(cues)) or bool(hook_text) or bool(watermark_text)
     if captions and cues:
         write_srt(cues, srt_path)
+        write_vtt(cues, vtt_path)
     else:
         srt_path.write_text("", encoding="utf-8")
 
     if need_ass:
+        # Place captions right on the horizontal seam for split & screencast layouts by default
+        default_pos = "seam" if layout_mode in {"split", "screencast"} else "bottom"
+        chosen_pos = opts.get("position")
+        if not chosen_pos or (chosen_pos == "bottom" and layout_mode in {"split", "screencast"} and not opts.get("position_explicit")):
+            chosen_pos = default_pos
         ass_path = write_ass(
             cues if captions else [],
             dest.with_suffix(".ass"),
@@ -246,10 +337,21 @@ def render_clip(
             text_color=opts.get("text_color"),
             highlight_color=opts.get("highlight_color"),
             background=bool(opts.get("background")),
-            position=opts.get("position") or ("middle" if layout_mode == "split" else "bottom"),
+            position=chosen_pos,
             hook_text=hook_text,
             hook_duration=hook_duration,
+            watermark_text=watermark_text,
+            watermark_position=watermark_pos,
+            clip_duration=expected_dur,
         )
+
+    punch_beats: list[float] = []
+    if punch_in_enabled and layout_mode == "crop":
+        punch_beats = extract_transcript_beats(cues, expected_dur)
+        if not punch_beats and has_audio and len(edit_segments) < 2:
+            punch_beats = extract_audio_beats(
+                source, max(0.0, float(start)), expected_dur, ffmpeg_bin=CONFIG.ffmpeg
+            )
 
     cmd, duration = build_ffmpeg_command(
         source=source,
@@ -262,15 +364,25 @@ def render_clip(
         ass_path=ass_path,
         edit_segments=edit_segments,
         has_audio=has_audio,
+        speaker_corner=speaker_corner,
+        source_subtitle_trim=source_subtitle_trim,
+        color_grade=color_grade,
+        fade_edges=fade_edges,
+        punch_in_beats=punch_beats,
+        punch_in_zoom=punch_in_zoom,
+        audio_normalize=audio_normalize,
+        target_lufs=target_lufs,
     )
 
     dest.parent.mkdir(parents=True, exist_ok=True)
     log.info(
-        "render %s [%s layout=%s style=%s segs=%d] %.1fs from %.2fs",
+        "render %s [%s layout=%s style=%s grade=%s punch=%d segs=%d] %.1fs from %.2fs",
         dest.name,
         aspect_ratio,
         layout_mode,
         caption_style,
+        color_grade,
+        len(punch_beats),
         max(1, len(edit_segments)),
         duration,
         start,
@@ -281,6 +393,7 @@ def render_clip(
         raise MediaError(f"FFmpeg failed: {(proc.stderr or '')[-800:]}")
     if ass_path and ass_path.exists():
         ass_path.unlink(missing_ok=True)
+    write_layout_sidecar(dest, layout_mode, duration, subtitle_trim=source_subtitle_trim)
 
     return RenderResult(
         video=dest,

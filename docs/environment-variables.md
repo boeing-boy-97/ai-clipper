@@ -88,6 +88,10 @@ Never commit real secret values to Git, logs, screenshots, or client-side bundle
 | `GEMINI_API_KEY` | Yes* | **Yes** | — | Google Gemini API key for moment detection & platform metadata |
 | `GEMINI_MODEL` | No | No | `gemini-2.5-flash` | Gemini model identifier |
 | `ALLOW_HEURISTIC_FALLBACK` | No | No | `true` | Set `false` in strict production to fail jobs explicitly rather than falling back to the deterministic scorer when Gemini fails. Fallback clips are always labeled `selection_source: "heuristic_fallback"` |
+| `LLM_PROVIDER` / `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | No | `LLM_API_KEY` | `""` / `llama3.1:8b` | Optional OpenAI-compatible text LLM endpoint (Ollama, LM Studio, vLLM, OpenRouter, OpenAI) for self-hosted moment detection without a Gemini key |
+| `VISION_LAYOUT_PICKER` | No | No | `false` | Opt-in 12-frame `1024px` Gemini vision call choosing `crop` / `split` / `screencast` / `blur_bg` when `layout_mode=auto` (~3k tokens per source) |
+| `SUBTITLE_BAND_CHECK` | No | No | `false` | Opt-in 12-frame Gemini check that trims pre-existing burned-in bottom subtitles (max 25%) when captions are enabled |
+| `HOOK_GROUNDING` | No | No | `false` | Opt-in 3-frame Gemini call rewriting `screencast`/`blur_bg` clip hooks & titles to name what is visible on screen |
 | `YOUTUBE_DOWNLOAD_ENABLED` | No | No | `false` | Set `true` to process authorized YouTube URLs (must match Render API) |
 | `YOUTUBE_MAX_HEIGHT` | No | No | `1080` | Max download height passed to `yt-dlp` |
 | `YOUTUBE_COOKIES_B64` / `YOUTUBE_COOKIES_FILE` | No | **Yes** | — | Optional Netscape cookies (base64 or file path) if datacenter IPs hit YouTube bot challenges on authorized videos |

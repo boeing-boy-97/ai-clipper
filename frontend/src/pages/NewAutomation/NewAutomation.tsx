@@ -445,8 +445,10 @@ export default function NewAutomation() {
                   <option value="bold_keyword">Bold keyword</option>
                   <option value="word_pop">Word pop (karaoke)</option>
                   <option value="hormozi">Hormozi bold</option>
+                  <option value="lime">Lime pop (neon)</option>
                   <option value="pill">Pill highlight</option>
                   <option value="one_word">One word punch</option>
+                  <option value="cinema_serif">Cinema serif</option>
                   <option value="clean">Clean</option>
                   <option value="minimal">Minimal</option>
                   <option value="large_social">Large social</option>
@@ -469,9 +471,10 @@ export default function NewAutomation() {
                 <select id="layout-mode" className="select" value={settings.layout_mode ?? "crop"}
                   onChange={(e) => setSettings({ ...settings, layout_mode: e.target.value as ClipSettings["layout_mode"] })}>
                   <option value="crop">Center / face-aware crop (fill)</option>
-                  <option value="auto">Auto (single vs dual speaker)</option>
+                  <option value="auto">Auto (AI vision / speaker detection)</option>
+                  <option value="screencast">Screencast (full slides top + speaker cam bottom)</option>
+                  <option value="split">Dual-speaker split screen (captions on seam)</option>
                   <option value="blur_bg">Blurred background (fit inside 9:16)</option>
-                  <option value="split">Dual-speaker split screen</option>
                   <option value="fit">Letterbox fit (no crop)</option>
                 </select>
               </Field>
@@ -481,6 +484,62 @@ export default function NewAutomation() {
                   <option value="off">Off</option>
                   <option value="on">Show AI hook banner (3s)</option>
                 </select>
+              </Field>
+            </div>
+
+            <div className="grid grid--3">
+              <Field label="Dynamic punch-in zoom" htmlFor="punch-in" hint="Subtle 1.12× push on key spoken beats (crop mode).">
+                <select id="punch-in" className="select" value={settings.punch_in ? "on" : "off"}
+                  onChange={(e) => setSettings({ ...settings, punch_in: e.target.value === "on" })}>
+                  <option value="off">Off (static frame)</option>
+                  <option value="on">On (beat-synced zoom)</option>
+                </select>
+              </Field>
+              <Field label="Color grade" htmlFor="color-grade" hint="Allowlisted FFmpeg look applied on render.">
+                <select id="color-grade" className="select" value={settings.color_grade ?? "none"}
+                  onChange={(e) => setSettings({ ...settings, color_grade: e.target.value as ClipSettings["color_grade"] })}>
+                  <option value="none">Original (no grade)</option>
+                  <option value="vibrant">Vibrant social</option>
+                  <option value="cinema">Cinema moody</option>
+                  <option value="warm">Warm studio</option>
+                  <option value="crisp">Crisp sharp</option>
+                  <option value="bw">Monochrome B&amp;W</option>
+                </select>
+              </Field>
+              <Field label="Brand watermark (optional)" htmlFor="wm-text" hint="Subtle corner handle burned into renders.">
+                <input
+                  id="wm-text"
+                  className="input"
+                  maxLength={48}
+                  placeholder="@yourchannel"
+                  value={settings.watermark_text ?? ""}
+                  onChange={(e) => setSettings({ ...settings, watermark_text: e.target.value || undefined })}
+                />
+              </Field>
+            </div>
+
+            <div className="grid grid--2">
+              <Field label="Analyze from (seconds, optional)" htmlFor="src-start" hint="Skip intros on long streams or podcasts.">
+                <input
+                  id="src-start"
+                  className="input"
+                  type="number"
+                  min={0}
+                  placeholder="0 (beginning)"
+                  value={settings.source_start ?? ""}
+                  onChange={(e) => setSettings({ ...settings, source_start: e.target.value === "" ? null : Math.max(0, Number(e.target.value)) })}
+                />
+              </Field>
+              <Field label="Analyze until (seconds, optional)" htmlFor="src-end" hint="Leave blank to analyze through the end.">
+                <input
+                  id="src-end"
+                  className="input"
+                  type="number"
+                  min={1}
+                  placeholder="Full duration"
+                  value={settings.source_end ?? ""}
+                  onChange={(e) => setSettings({ ...settings, source_end: e.target.value === "" ? null : Math.max(1, Number(e.target.value)) })}
+                />
               </Field>
             </div>
 

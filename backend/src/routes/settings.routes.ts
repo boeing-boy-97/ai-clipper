@@ -4,6 +4,7 @@ import { supabaseAdmin } from "../config/supabase.js";
 import { badRequest, notFound, serverError } from "../utils/errors.js";
 import { invalidateProfileCache } from "../middleware/authenticate.js";
 import { audit } from "../utils/audit.js";
+import { CAPTION_STYLES } from "../validators/schemas.js";
 
 export const settingsRoutes = Router();
 
@@ -26,7 +27,7 @@ const settingsSchema = z
     default_aspect_ratio: z.enum(["9:16", "1:1", "16:9"]),
     default_language: z.string().max(16),
     default_content_type: z.string().max(32),
-    caption_style: z.enum(["clean", "bold_keyword", "minimal", "large_social"]),
+    caption_style: z.enum(CAPTION_STYLES),
     caption_font: z.string().max(60),
     caption_size: z.number().int().min(12).max(96),
     caption_color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use a #RRGGBB colour"),

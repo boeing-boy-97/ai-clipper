@@ -104,6 +104,46 @@ projectRoutes.get("/:id/clips", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+/** Batch export manifest: signed MP4 download URLs + caption export paths for every completed clip. */
+projectRoutes.get("/:id/clips/export", async (req, res, next) => {
+  try {
+    const id = uuidParam.parse(req.params.id);
+    const project = await assertProjectOwner(id, req.user!.id);
+    const { getDownloadUrl, listClips } = await import("../services/clipService.js");
+    const clips = await listClips(id, req.user!.id);
+    const ready = clips.filter((c) => c.status === "completed");
+    const items = await Promise.all(
+      ready.map(async (c) => {
+        const dl = await getDownloadUrl(c.id, req.user!.id).catch(() => null);
+        return {
+          clip_id: c.id,
+          title: c.title,
+          duration_seconds: c.duration_seconds,
+          aspect_ratio: c.aspect_ratio,
+          score: c.score ?? null,
+          filename: dl?.filename ?? `${c.id}.mp4`,
+          download_url: dl?.url ?? null,
+          captions: {
+            srt: `/api/v1/clips/${c.id}/captions?format=srt`,
+            vtt: `/api/v1/clips/${c.id}/captions?format=vtt`,
+            txt: `/api/v1/clips/${c.id}/captions?format=txt`,
+            json: `/api/v1/clips/${c.id}/captions?format=json`,
+          },
+        };
+      }),
+    );
+    res.json({
+      success: true,
+      data: {
+        project_id: project.id,
+        project_name: project.name,
+        total_ready: items.length,
+        items,
+      },
+    });
+  } catch (e) { next(e); }
+});
+
 projectRoutes.get("/:id/transcript", async (req, res, next) => {
   try {
     const id = uuidParam.parse(req.params.id);

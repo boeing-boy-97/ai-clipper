@@ -314,6 +314,87 @@ export const api = {
   downloadClip: (clipId: string) =>
     request<{ url: string; filename: string }>(`/clips/${clipId}/download`),
 
+  exportProjectClips: (projectId: string) =>
+    request<{
+      project_id: string;
+      project_name: string;
+      total_ready: number;
+      items: Array<{
+        clip_id: string;
+        title: string;
+        duration_seconds: number;
+        aspect_ratio: string;
+        score: number | null;
+        filename: string;
+        download_url: string | null;
+      }>;
+    }>(`/projects/${projectId}/clips/export`),
+
+  downloadCaptions: async (clipId: string, format: "srt" | "vtt" | "txt" | "json", title = "clip") => {
+    const authMod = await import("./auth");
+    const tok = await authMod.refreshIdToken();
+    const base = (_API_BASE?.trim().replace(/\/+$/, "") ?? "") + "/api/v1";
+    const res = await fetch(`${base}/clips/${clipId}/captions?format=${format}`, {
+      headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+    });
+    if (!res.ok) throw new Error(`Caption export failed (HTTP ${res.status})`);
+    const text = await res.text();
+    const blob = new Blob([text], { type: res.headers.get("content-type") ?? "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const safe = title.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 60) || "clip";
+    a.href = url;
+    a.download = `${safe}.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+
+  generateStudioTitles: (body: {
+    project_id?: string;
+    clip_id?: string;
+    refinement_prompt?: string;
+    previous_titles?: string[];
+  }) =>
+    request<{
+      source: "ai" | "deterministic_fallback";
+      model: string | null;
+      note?: string;
+      options: Array<{
+        title: string;
+        thumbnail_text: string;
+        angle: string;
+        score: number;
+        char_count: number;
+        mobile_safe: boolean;
+      }>;
+    }>("/studio/titles", { method: "POST", body: JSON.stringify(body) }),
+
+  generateStudioChapters: (projectId: string, maxChapters = 10) =>
+    request<{
+      source: "ai" | "deterministic_fallback";
+      model: string | null;
+      chapters: Array<{ timestamp: string; start_seconds: number; title: string }>;
+      formatted: string;
+    }>("/studio/chapters", {
+      method: "POST",
+      body: JSON.stringify({ project_id: projectId, max_chapters: maxChapters }),
+    }),
+
+  scheduleWeek: (body: {
+    clip_ids: string[];
+    social_account_ids: string[];
+    start_date?: string;
+    preferred_hour_utc: number;
+    days_interval: number;
+    privacy: "private" | "unlisted" | "public";
+  }) =>
+    request<{
+      slots: Array<{ clip_id: string; scheduled_at: string }>;
+      count: number;
+    }>("/publishing/schedule-week", { method: "POST", body: JSON.stringify(body) }),
+
   deleteClip: (clipId: string) => request<unknown>(`/clips/${clipId}`, { method: "DELETE" }),
 
   usage: () =>

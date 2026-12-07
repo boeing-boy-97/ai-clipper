@@ -6,9 +6,14 @@ export type CaptionStyle =
   | "word_pop"
   | "hormozi"
   | "pill"
-  | "one_word";
+  | "one_word"
+  | "lime"
+  | "cinema_serif";
 
-export type LayoutMode = "crop" | "blur_bg" | "split" | "fit" | "auto";
+export type LayoutMode = "crop" | "blur_bg" | "split" | "screencast" | "fit" | "auto";
+export type SpeakerCorner = "auto" | "bottom_right" | "bottom_left" | "top_right" | "top_left" | "center";
+export type ColorGrade = "none" | "vibrant" | "cinema" | "warm" | "crisp" | "bw";
+export type WatermarkPosition = "top_left" | "top_right" | "bottom_left" | "bottom_right";
 
 export type EditSegment = {
   start: number;
@@ -35,13 +40,23 @@ export type ClipPendingStyle = {
   caption_color?: string;
   caption_background?: boolean;
   keyword_highlight_color?: string;
-  caption_position?: "bottom" | "middle" | "top";
+  caption_position?: "bottom" | "middle" | "top" | "seam";
   crop_bias?: number;
   layout_mode?: LayoutMode;
+  speaker_corner?: SpeakerCorner;
   auto_reframe?: boolean;
   hook_text?: string;
   hook_duration?: number;
   edit_segments?: EditSegment[];
+  punch_in?: boolean;
+  punch_in_zoom?: number;
+  color_grade?: ColorGrade;
+  fade_edges?: boolean;
+  source_subtitle_trim?: number;
+  audio_normalize?: boolean;
+  target_lufs?: number;
+  watermark_text?: string;
+  watermark_position?: WatermarkPosition;
 };
 
 export type ClipSettings = {
@@ -52,8 +67,19 @@ export type ClipSettings = {
   captions: boolean;
   caption_style: CaptionStyle;
   layout_mode?: LayoutMode;
+  speaker_corner?: SpeakerCorner;
   auto_reframe?: boolean;
   hook_overlay?: boolean;
+  punch_in?: boolean;
+  punch_in_zoom?: number;
+  color_grade?: ColorGrade;
+  fade_edges?: boolean;
+  source_subtitle_trim?: number;
+  audio_normalize?: boolean;
+  watermark_text?: string;
+  watermark_position?: WatermarkPosition;
+  source_start?: number | null;
+  source_end?: number | null;
   language: string;
   content_type: "podcast" | "interview" | "tutorial" | "education" | "commentary";
   keywords?: string[];
@@ -62,7 +88,9 @@ export type ClipSettings = {
 export const DEFAULTS: ClipSettings = {
   clip_count: 5, min_duration: 30, max_duration: 60, aspect_ratio: "9:16",
   captions: true, caption_style: "bold_keyword", layout_mode: "crop",
-  auto_reframe: false, hook_overlay: false, language: "auto",
+  speaker_corner: "bottom_right", auto_reframe: false, hook_overlay: false,
+  punch_in: false, punch_in_zoom: 1.12, color_grade: "none", fade_edges: false,
+  source_subtitle_trim: 0, audio_normalize: true, language: "auto",
   content_type: "podcast", keywords: [],
 };
 

@@ -24,6 +24,8 @@ import { automationInternalRoutes, automationRoutes } from "./routes/automation.
 import { adminRoutes } from "./routes/admin.routes.js";
 import { diagnoseRoutes } from "./routes/diagnose.routes.js";
 import { developerInternalRoutes, developerRoutes } from "./routes/developer.routes.js";
+import { studioRoutes } from "./routes/studio.routes.js";
+import { mcpRoutes } from "./routes/mcp.routes.js";
 
 /** OAuth callbacks arrive as top-level browser redirects; they authenticate via state. */
 const socialCors = cors({ origin: true, credentials: true });
@@ -149,12 +151,17 @@ export function buildApp() {
   // Developer API keys, webhooks & OpenAPI descriptor (internal worker relay mounted first).
   api.use("/developer", developerInternalRoutes);
   api.use("/developer", authenticate, developerRoutes);
+  // YouTube Studio intelligence (AI 10-title brainstormer + chapter generator).
+  api.use("/studio", authenticate, studioRoutes);
   // Internal automation surface (worker token, no user session) — registered first so its two
   // paths win, and everything else falls through to the authenticated router below.
   api.use("/automation", automationInternalRoutes);
   api.use("/automation", authenticate, automationRoutes);
   // OAuth callbacks authenticate via the one-time state row, so they sit outside `authenticate`
   app.use("/api/v1/social", socialCors, socialCallbackRoutes);
+
+  // Streamable-HTTP MCP server for AI agents (Claude, ChatGPT, Cursor, n8n).
+  app.use("/mcp", mcpRoutes);
 
   app.use("/api/v1", api);
   app.use(notFoundHandler);

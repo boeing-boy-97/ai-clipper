@@ -45,7 +45,7 @@ DEFAULT_SETTINGS = {
     "caption_position": "bottom", "crop_bias": 0.5,
 }
 
-SAFE_POSITIONS = {"bottom", "middle", "top"}
+SAFE_POSITIONS = {"bottom", "middle", "top", "seam"}
 
 
 def render_options(settings: dict) -> dict:
@@ -88,6 +88,37 @@ def render_options(settings: dict) -> dict:
         norm = normalize_edit_segments(settings.get("edit_segments"))
         if norm:
             opts["edit_segments"] = norm
+    if settings.get("speaker_corner") is not None:
+        opts["speaker_corner"] = str(settings.get("speaker_corner") or "bottom_right").strip().lower()
+    if settings.get("punch_in") is not None:
+        opts["punch_in"] = bool(settings.get("punch_in"))
+    if settings.get("punch_in_zoom") is not None:
+        try:
+            opts["punch_in_zoom"] = max(1.03, min(1.22, float(settings["punch_in_zoom"])))
+        except (TypeError, ValueError):
+            opts["punch_in_zoom"] = 1.12
+    if settings.get("color_grade") is not None:
+        opts["color_grade"] = str(settings.get("color_grade") or "none").strip().lower()
+    if settings.get("fade_edges") is not None:
+        opts["fade_edges"] = bool(settings.get("fade_edges"))
+    if settings.get("source_subtitle_trim") is not None:
+        try:
+            opts["source_subtitle_trim"] = max(0.0, min(0.25, float(settings["source_subtitle_trim"])))
+        except (TypeError, ValueError):
+            opts["source_subtitle_trim"] = 0.0
+    if settings.get("audio_normalize") is not None:
+        opts["audio_normalize"] = bool(settings.get("audio_normalize"))
+    if settings.get("target_lufs") is not None:
+        try:
+            opts["target_lufs"] = max(-24.0, min(-10.0, float(settings["target_lufs"])))
+        except (TypeError, ValueError):
+            opts["target_lufs"] = -16.0
+    if settings.get("watermark_text") is not None:
+        wm = " ".join(str(settings.get("watermark_text") or "").split()).strip()[:48]
+        if wm:
+            opts["watermark_text"] = wm
+    if settings.get("watermark_position") is not None:
+        opts["watermark_position"] = str(settings.get("watermark_position") or "top_right").strip().lower()
     return opts
 
 
@@ -330,9 +361,40 @@ def run_process_job(job: dict) -> dict:
         log.info("selected %d of %d valid candidates", len(chosen), len(valid))
         mark("CANDIDATES_SELECTED")
 
-        # 6 ── render each clip
+        # 6 ── optional 12-frame vision layout & burned-subtitle band detection + render
         state.stage("rendering", "Rendering vertical clips")
         style_options = render_options(settings)
+        vision_layout: dict | None = None
+        auto_subtitle_trim = 0.0
+        want_vision = (
+            ai_cfg.get("gemini_key")
+            and settings["aspect_ratio"] == "9:16"
+            and info.get("width", 0) > info.get("height", 0)
+            and (
+                (CONFIG.vision_layout_picker and (style_options.get("layout_mode") in {None, "auto"}))
+                or (CONFIG.subtitle_band_check and bool(settings.get("captions", True)) and not style_options.get("source_subtitle_trim"))
+            )
+        )
+        if want_vision:
+            try:
+                from app.ai.vision_analyzer import (
+                    detect_burned_subtitle_band,
+                    pick_source_layout,
+                    sample_frames_b64,
+                )
+                frames = sample_frames_b64(local, duration, count=12, width=1024)
+                if frames:
+                    if CONFIG.vision_layout_picker and style_options.get("layout_mode") in {None, "auto"}:
+                        vision_layout = pick_source_layout(
+                            frames, api_key=ai_cfg["gemini_key"], model=ai_cfg["analysis_model"]
+                        )
+                    if CONFIG.subtitle_band_check and bool(settings.get("captions", True)) and not style_options.get("source_subtitle_trim"):
+                        auto_subtitle_trim = detect_burned_subtitle_band(
+                            frames, api_key=ai_cfg["gemini_key"], model=ai_cfg["analysis_model"]
+                        )
+            except Exception as exc:  # noqa: BLE001 — optional vision pass must never fail rendering
+                log.warning("vision pre-pass skipped: %s", exc)
+
         rendered: list[dict] = []
         for i, (cand, row) in enumerate(zip(chosen, candidate_rows)):
             state.clips(i, len(chosen), f"Rendering clip {i + 1} of {len(chosen)}")
@@ -350,8 +412,14 @@ def run_process_job(job: dict) -> dict:
             stored = repository.upsert_clip(clip_row)
             try:
                 clip_opts = dict(style_options)
+                if auto_subtitle_trim > 0 and not clip_opts.get("source_subtitle_trim"):
+                    clip_opts["source_subtitle_trim"] = auto_subtitle_trim
                 req_layout = clip_opts.get("layout_mode") or "crop"
-                if req_layout == "auto" or clip_opts.get("auto_reframe"):
+                if req_layout == "auto" and vision_layout:
+                    clip_opts["layout_mode"] = vision_layout["layout"]
+                    if vision_layout["layout"] == "screencast" and not clip_opts.get("speaker_corner"):
+                        clip_opts["speaker_corner"] = vision_layout.get("speaker_corner", "bottom_right")
+                elif req_layout == "auto" or clip_opts.get("auto_reframe"):
                     framing = analyze_framing(
                         local, cand["start"], cand["end"],
                         fallback_bias=float(clip_opts.get("crop_bias", 0.5)),
@@ -361,6 +429,29 @@ def run_process_job(job: dict) -> dict:
                     )
                     clip_opts["layout_mode"] = resolved_layout
                     clip_opts["crop_bias"] = resolved_bias
+                # Optional 3-frame hook grounding for screencast / blur_bg clips
+                if (
+                    CONFIG.hook_grounding_enabled
+                    and ai_cfg.get("gemini_key")
+                    and clip_opts.get("layout_mode") in {"screencast", "blur_bg"}
+                ):
+                    try:
+                        from app.ai.vision_analyzer import ground_hook_from_frames, sample_frames_b64
+                        c_frames = sample_frames_b64(
+                            local, duration, start=cand["start"], end=cand["end"], count=3, width=1024
+                        )
+                        grounded = ground_hook_from_frames(
+                            c_frames,
+                            transcript_excerpt=str(cand.get("transcript_excerpt") or ""),
+                            current_hook=str(cand.get("hook") or ""),
+                            current_title=str(cand.get("title") or ""),
+                            api_key=ai_cfg["gemini_key"],
+                            model=ai_cfg["analysis_model"],
+                        )
+                        if grounded:
+                            cand = {**cand, "hook": grounded["hook"], "title": grounded["title"]}
+                    except Exception as exc:  # noqa: BLE001 — never fail clip on hook grounding
+                        log.debug("hook grounding skipped: %s", exc)
                 # Optionally show AI-detected hook overlay when explicitly enabled
                 if settings.get("hook_overlay") and not clip_opts.get("hook_text") and cand.get("hook"):
                     clip_opts["hook_text"] = str(cand["hook"])[:120]

@@ -10,9 +10,14 @@ export const CAPTION_STYLES = [
   "hormozi",
   "pill",
   "one_word",
+  "lime",
+  "cinema_serif",
 ] as const;
 
-export const LAYOUT_MODES = ["crop", "blur_bg", "split", "fit", "auto"] as const;
+export const LAYOUT_MODES = ["crop", "blur_bg", "split", "screencast", "fit", "auto"] as const;
+export const SPEAKER_CORNERS = ["auto", "bottom_right", "bottom_left", "top_right", "top_left", "center"] as const;
+export const COLOR_GRADES = ["none", "vibrant", "cinema", "warm", "crisp", "bw"] as const;
+export const WATERMARK_POSITIONS = ["top_left", "top_right", "bottom_left", "bottom_right"] as const;
 
 const editSegmentSchema = z
   .object({
@@ -29,8 +34,20 @@ const settingsObject = z.object({
   captions: z.boolean().default(true),
   caption_style: z.enum(CAPTION_STYLES).default("bold_keyword"),
   layout_mode: z.enum(LAYOUT_MODES).default("crop"),
+  speaker_corner: z.enum(SPEAKER_CORNERS).default("bottom_right"),
   auto_reframe: z.boolean().default(false),
   hook_overlay: z.boolean().default(false),
+  punch_in: z.boolean().default(false),
+  punch_in_zoom: z.number().min(1.03).max(1.22).default(1.12),
+  color_grade: z.enum(COLOR_GRADES).default("none"),
+  fade_edges: z.boolean().default(false),
+  source_subtitle_trim: z.number().min(0).max(0.25).default(0),
+  audio_normalize: z.boolean().default(true),
+  target_lufs: z.number().min(-24).max(-10).default(-16),
+  watermark_text: z.string().max(48).optional(),
+  watermark_position: z.enum(WATERMARK_POSITIONS).default("top_right"),
+  source_start: z.number().min(0).nullable().optional(),
+  source_end: z.number().min(1).nullable().optional(),
   language: z.string().min(1).default("auto"),
   content_type: z
     .enum(["podcast", "interview", "tutorial", "education", "commentary"])
@@ -86,18 +103,30 @@ const renderStyleFields = {
   aspect_ratio: z.enum(["9:16", "1:1", "16:9"]).optional(),
   caption_style: z.enum(CAPTION_STYLES).optional(),
   /** Caption & layout styling applied by the FFmpeg worker (see render_options). */
-  caption_font: z.enum(["Inter", "DejaVu Sans", "Roboto", "Montserrat", "System"]).optional(),
+  caption_font: z
+    .enum(["Inter", "DejaVu Sans", "DejaVu Serif", "Noto Serif", "Roboto", "Montserrat", "Anton", "System"])
+    .optional(),
   caption_size: z.number().int().min(28).max(120).optional(),
   caption_color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use #RRGGBB").optional(),
   caption_background: z.boolean().optional(),
   keyword_highlight_color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use #RRGGBB").optional(),
-  caption_position: z.enum(["bottom", "middle", "top"]).optional(),
+  caption_position: z.enum(["bottom", "middle", "top", "seam"]).optional(),
   crop_bias: z.number().min(0).max(1).optional(),
   layout_mode: z.enum(LAYOUT_MODES).optional(),
+  speaker_corner: z.enum(SPEAKER_CORNERS).optional(),
   auto_reframe: z.boolean().optional(),
   hook_text: z.string().max(120).optional(),
   hook_duration: z.number().min(1).max(10).optional(),
   edit_segments: z.array(editSegmentSchema).max(12).optional(),
+  punch_in: z.boolean().optional(),
+  punch_in_zoom: z.number().min(1.03).max(1.22).optional(),
+  color_grade: z.enum(COLOR_GRADES).optional(),
+  fade_edges: z.boolean().optional(),
+  source_subtitle_trim: z.number().min(0).max(0.25).optional(),
+  audio_normalize: z.boolean().optional(),
+  target_lufs: z.number().min(-24).max(-10).optional(),
+  watermark_text: z.string().max(48).optional(),
+  watermark_position: z.enum(WATERMARK_POSITIONS).optional(),
 };
 
 export const clipPatchSchema = z.object({

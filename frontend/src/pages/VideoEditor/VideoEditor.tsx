@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../services/api";
 import { useJobStatus } from "../../hooks/useJobStatus";
-import type { Clip, EditSegment, LayoutMode } from "../../types";
+import type { Clip, ColorGrade, EditSegment, LayoutMode, SpeakerCorner, WatermarkPosition } from "../../types";
 import { Button } from "../../components/forms/Button";
 import { Field } from "../../components/forms/Field";
 import { InlineError, InlineNote } from "../../components/feedback/States";
@@ -15,8 +15,10 @@ const CAPTION_PRESET_OPTIONS = [
   { value: "bold_keyword", label: "Bold keyword (highlight)" },
   { value: "word_pop", label: "Word pop (active word)" },
   { value: "hormozi", label: "Hormozi (bold uppercase)" },
+  { value: "lime", label: "Lime pop (neon active)" },
   { value: "pill", label: "Pill box (dark badge)" },
   { value: "one_word", label: "One word (rapid)" },
+  { value: "cinema_serif", label: "Cinema serif (editorial)" },
   { value: "clean", label: "Clean" },
   { value: "minimal", label: "Minimal" },
   { value: "large_social", label: "Large social" },
@@ -24,11 +26,21 @@ const CAPTION_PRESET_OPTIONS = [
 
 const LAYOUT_OPTIONS: { value: LayoutMode; label: string; hint: string }[] = [
   { value: "crop", label: "Smart crop (fill)", hint: "Fills the frame using your horizontal crop position." },
-  { value: "auto", label: "Auto reframe", hint: "Uses face tracking (or splits two speakers) when available." },
+  { value: "auto", label: "Auto reframe", hint: "Uses AI vision / face tracking (or splits two speakers) when available." },
+  { value: "screencast", label: "Screencast (slides + cam)", hint: "Full-width screen/code on top, speaker cam stacked below, captions on seam." },
   { value: "blur_bg", label: "Blurred background", hint: "Sharp wide video centered over a soft blurred backdrop." },
-  { value: "split", label: "Dual-speaker split (9:16)", hint: "Stacks left & right halves vertically for two-person interviews." },
+  { value: "split", label: "Dual-speaker split (9:16)", hint: "Stacks left & right halves vertically with captions on the seam." },
   { value: "fit", label: "Letterbox fit", hint: "Shows 100% of the frame with dark studio bars." },
 ];
+
+const CSS_GRADE_PREVIEW: Record<ColorGrade, string | undefined> = {
+  none: undefined,
+  vibrant: "contrast(1.08) saturate(1.24) brightness(1.02)",
+  cinema: "contrast(1.12) saturate(0.88) brightness(0.96)",
+  warm: "contrast(1.05) saturate(1.12) sepia(0.14)",
+  crisp: "contrast(1.12) saturate(1.06)",
+  bw: "grayscale(1) contrast(1.18)",
+};
 
 /**
  * Full-screen dark Clip Editor workspace.
@@ -58,8 +70,17 @@ export default function VideoEditor() {
   const [textColor, setTextColor] = useState("#FFFFFF");
   const [highlightColor, setHighlightColor] = useState("#FACC15");
   const [background, setBackground] = useState(false);
-  const [position, setPosition] = useState<"bottom" | "middle" | "top">("bottom");
+  const [position, setPosition] = useState<"bottom" | "middle" | "top" | "seam">("bottom");
   const [cropBias, setCropBias] = useState(0.5);
+  const [speakerCorner, setSpeakerCorner] = useState<SpeakerCorner>("bottom_right");
+  const [punchIn, setPunchIn] = useState(false);
+  const [punchInZoom, setPunchInZoom] = useState(1.12);
+  const [colorGrade, setColorGrade] = useState<ColorGrade>("none");
+  const [fadeEdges, setFadeEdges] = useState(false);
+  const [subtitleTrim, setSubtitleTrim] = useState(0);
+  const [audioNormalize, setAudioNormalize] = useState(true);
+  const [watermarkText, setWatermarkText] = useState("");
+  const [watermarkPos, setWatermarkPos] = useState<WatermarkPosition>("top_right");
   const [captionText, setCaptionText] = useState("");
   const [hookText, setHookText] = useState("");
   const [hookDuration, setHookDuration] = useState(3.5);
@@ -93,10 +114,19 @@ export default function VideoEditor() {
     if (ps.caption_position) setPosition(ps.caption_position);
     if (typeof ps.crop_bias === "number") setCropBias(ps.crop_bias);
     if (ps.layout_mode) setLayoutMode(ps.layout_mode);
+    if (ps.speaker_corner) setSpeakerCorner(ps.speaker_corner);
     if (typeof ps.auto_reframe === "boolean") setAutoReframe(ps.auto_reframe);
     if (typeof ps.hook_text === "string") setHookText(ps.hook_text);
     if (typeof ps.hook_duration === "number") setHookDuration(ps.hook_duration);
     if (Array.isArray(ps.edit_segments)) setEditSegments(ps.edit_segments);
+    if (typeof ps.punch_in === "boolean") setPunchIn(ps.punch_in);
+    if (typeof ps.punch_in_zoom === "number") setPunchInZoom(ps.punch_in_zoom);
+    if (ps.color_grade) setColorGrade(ps.color_grade);
+    if (typeof ps.fade_edges === "boolean") setFadeEdges(ps.fade_edges);
+    if (typeof ps.source_subtitle_trim === "number") setSubtitleTrim(ps.source_subtitle_trim);
+    if (typeof ps.audio_normalize === "boolean") setAudioNormalize(ps.audio_normalize);
+    if (typeof ps.watermark_text === "string") setWatermarkText(ps.watermark_text);
+    if (ps.watermark_position) setWatermarkPos(ps.watermark_position);
   }
 
   useEffect(() => {
@@ -182,9 +212,18 @@ export default function VideoEditor() {
     caption_position: position,
     crop_bias: cropBias,
     layout_mode: layoutMode,
+    speaker_corner: speakerCorner,
     auto_reframe: autoReframe || layoutMode === "auto",
     hook_text: hookText.trim(),
     hook_duration: Number(hookDuration),
+    punch_in: punchIn,
+    punch_in_zoom: Number(punchInZoom),
+    color_grade: colorGrade,
+    fade_edges: fadeEdges,
+    source_subtitle_trim: Number(subtitleTrim),
+    audio_normalize: audioNormalize,
+    watermark_text: watermarkText.trim(),
+    watermark_position: watermarkPos,
     edit_segments: editSegments.map((s) => ({
       start: Number(s.start.toFixed(2)),
       end: Number(s.end.toFixed(2)),
@@ -376,12 +415,34 @@ export default function VideoEditor() {
                 poster={clip.thumbnail_url ?? undefined}
                 controls
                 playsInline
+                style={CSS_GRADE_PREVIEW[colorGrade] ? { filter: CSS_GRADE_PREVIEW[colorGrade] } : undefined}
                 onTimeUpdate={(e) => setPlayhead(e.currentTarget.currentTime)}
               />
             ) : (
               <div className="editor__canvas-empty">
                 <span className="editor__canvas-icon" aria-hidden>▷</span>
                 <span>{clip?.status === "completed" ? "Preview loads once storage is connected" : "Waiting for render…"}</span>
+              </div>
+            )}
+
+            {watermarkText.trim() && (
+              <div
+                aria-label="Watermark preview"
+                style={{
+                  position: "absolute",
+                  pointerEvents: "none",
+                  fontSize: "11px",
+                  fontWeight: 700,
+                  letterSpacing: "0.04em",
+                  color: "rgba(255,255,255,0.62)",
+                  textShadow: "0 1px 3px rgba(0,0,0,0.8)",
+                  ...(watermarkPos === "top_left" ? { top: 10, left: 12 } : {}),
+                  ...(watermarkPos === "top_right" ? { top: 10, right: 12 } : {}),
+                  ...(watermarkPos === "bottom_left" ? { bottom: 48, left: 12 } : {}),
+                  ...(watermarkPos === "bottom_right" ? { bottom: 48, right: 12 } : {}),
+                }}
+              >
+                {watermarkText.trim()}
               </div>
             )}
 
@@ -796,7 +857,8 @@ export default function VideoEditor() {
                 onChange={(e) => setPosition(e.target.value as typeof position)}
               >
                 <option value="bottom">Bottom</option>
-                <option value="middle">Middle (recommended for split)</option>
+                <option value="seam">Seam (center divider for split / screencast)</option>
+                <option value="middle">Middle</option>
                 <option value="top">Top</option>
               </select>
             </Field>
@@ -818,6 +880,129 @@ export default function VideoEditor() {
                 onChange={(e) => setCaptionText(e.target.value)}
               />
             </Field>
+            <div className="row gap-1 row--wrap mt-2">
+              {(["srt", "vtt", "txt", "json"] as const).map((fmt) => (
+                <Button
+                  key={fmt}
+                  size="sm"
+                  variant="ghost"
+                  onClick={async () => {
+                    try {
+                      await api.downloadCaptions(clipId, fmt, title || "clip");
+                    } catch (e) {
+                      setErr(e instanceof Error ? e.message : `Could not export ${fmt.toUpperCase()}`);
+                    }
+                  }}
+                >
+                  Export .{fmt.toUpperCase()}
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          <div className="editor__panel-section">
+            <h2 className="editor__panel-title">Pro effects, zoom &amp; mastering</h2>
+            {layoutMode === "screencast" && (
+              <Field label="Speaker webcam corner" htmlFor="ed-speaker-corner">
+                <select
+                  id="ed-speaker-corner"
+                  className="select editor__input"
+                  value={speakerCorner}
+                  onChange={(e) => setSpeakerCorner(e.target.value as SpeakerCorner)}
+                >
+                  <option value="bottom_right">Bottom right (Loom / OBS)</option>
+                  <option value="bottom_left">Bottom left</option>
+                  <option value="top_right">Top right</option>
+                  <option value="top_left">Top left</option>
+                  <option value="center">Center crop</option>
+                </select>
+              </Field>
+            )}
+            <Field label="Color grade preset" htmlFor="ed-grade">
+              <select
+                id="ed-grade"
+                className="select editor__input"
+                value={colorGrade}
+                onChange={(e) => setColorGrade(e.target.value as ColorGrade)}
+              >
+                <option value="none">Original (no grade)</option>
+                <option value="vibrant">Vibrant social</option>
+                <option value="cinema">Cinema moody</option>
+                <option value="warm">Warm studio</option>
+                <option value="crisp">Crisp sharp</option>
+                <option value="bw">Monochrome B&amp;W</option>
+              </select>
+            </Field>
+            <label className="editor__check">
+              <input
+                type="checkbox"
+                checked={punchIn}
+                onChange={(e) => setPunchIn(e.target.checked)}
+                disabled={layoutMode !== "crop"}
+              />
+              <span>Dynamic punch-in zoom on spoken beats {layoutMode !== "crop" ? "(crop layout only)" : ""}</span>
+            </label>
+            {punchIn && layoutMode === "crop" && (
+              <Field label={`Punch-in peak zoom (${punchInZoom.toFixed(2)}×)`} htmlFor="ed-zoom">
+                <input
+                  id="ed-zoom"
+                  type="range"
+                  min={1.04}
+                  max={1.20}
+                  step={0.01}
+                  value={punchInZoom}
+                  onChange={(e) => setPunchInZoom(Number(e.target.value))}
+                />
+              </Field>
+            )}
+            <Field
+              label={`Trim source burned-in subtitles (${Math.round(subtitleTrim * 100)}%)`}
+              htmlFor="ed-sub-trim"
+              hint="Crops old hardcoded captions off the bottom before reframing (max 25%)."
+            >
+              <input
+                id="ed-sub-trim"
+                type="range"
+                min={0}
+                max={0.25}
+                step={0.01}
+                value={subtitleTrim}
+                onChange={(e) => setSubtitleTrim(Number(e.target.value))}
+              />
+            </Field>
+            <label className="editor__check">
+              <input type="checkbox" checked={audioNormalize} onChange={(e) => setAudioNormalize(e.target.checked)} />
+              <span>EBU R128 broadcast loudness normalization</span>
+            </label>
+            <label className="editor__check">
+              <input type="checkbox" checked={fadeEdges} onChange={(e) => setFadeEdges(e.target.checked)} />
+              <span>Subtle fade-in / fade-out transitions</span>
+            </label>
+            <div className="editor__grid-2">
+              <Field label="Brand watermark" htmlFor="ed-wm-text">
+                <input
+                  id="ed-wm-text"
+                  className="input editor__input"
+                  maxLength={48}
+                  placeholder="@handle"
+                  value={watermarkText}
+                  onChange={(e) => setWatermarkText(e.target.value)}
+                />
+              </Field>
+              <Field label="Corner" htmlFor="ed-wm-pos">
+                <select
+                  id="ed-wm-pos"
+                  className="select editor__input"
+                  value={watermarkPos}
+                  onChange={(e) => setWatermarkPos(e.target.value as WatermarkPosition)}
+                >
+                  <option value="top_right">Top right</option>
+                  <option value="top_left">Top left</option>
+                  <option value="bottom_right">Bottom right</option>
+                  <option value="bottom_left">Bottom left</option>
+                </select>
+              </Field>
+            </div>
           </div>
 
           {err && <InlineError>{err}</InlineError>}

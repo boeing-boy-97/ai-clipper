@@ -262,6 +262,15 @@ class Config:
     # Set ALLOW_HEURISTIC_FALLBACK=false in strict production environments to fail loudly
     # rather than falling back to the deterministic scorer when Gemini is unavailable.
     allow_heuristic_fallback: bool = _bool("ALLOW_HEURISTIC_FALLBACK", True)
+    # Optional OpenAI-compatible text LLM backend (Ollama, LM Studio, vLLM, OpenRouter, OpenAI)
+    llm_provider: str = _clean("LLM_PROVIDER", "")
+    llm_base_url: str = _clean("LLM_BASE_URL", "")
+    llm_api_key: str = _clean("LLM_API_KEY", "")
+    llm_model: str = _clean("LLM_MODEL", "llama3.1:8b")
+    # Optional 12-frame 1024px Gemini multimodal passes (opt-in by default to protect token budget)
+    vision_layout_picker: bool = _bool("VISION_LAYOUT_PICKER", False)
+    subtitle_band_check: bool = _bool("SUBTITLE_BAND_CHECK", False)
+    hook_grounding_enabled: bool = _bool("HOOK_GROUNDING", False)
     credential_encryption_key: str = _clean("CREDENTIAL_ENCRYPTION_KEY")
 
     # Media
