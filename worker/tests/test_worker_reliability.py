@@ -851,7 +851,7 @@ def test_e2e_generates_and_persists_clip_metadata(tmp_path, monkeypatch):
     assert updated_clips[-1]["metadata_generated_at"] == "now()"
 
 
-# ── 8. Render Blueprint contract check ───────────────────────────────────────
+# ── 8. Render Blueprint & Docker image contract checks ───────────────────────
 def test_render_yaml_declares_api_and_background_worker_with_matching_queue():
     text = (ROOT / "render.yaml").read_text(encoding="utf-8")
     assert "type: web" in text
@@ -860,7 +860,110 @@ def test_render_yaml_declares_api_and_background_worker_with_matching_queue():
     assert "type: worker" in text
     assert "name: ai-clipper-worker" in text
     assert "rootDir: worker" in text
+    assert "dockerfilePath: ./Dockerfile" in text
     assert text.count("key: QUEUE_CHANNEL") >= 2
     assert text.count("value: ac:jobs:new") >= 2
-    assert (ROOT / "worker" / "Dockerfile").is_file()
+    dockerfile = (ROOT / "worker" / "Dockerfile").read_text(encoding="utf-8")
+    assert "ffmpeg" in dockerfile
+    assert "ffprobe -version" in dockerfile
+    assert "deno --version" in dockerfile
+    assert 'CMD ["python", "-m", "app.main"]' in dockerfile
+    reqs = (ROOT / "worker" / "requirements.txt").read_text(encoding="utf-8")
+    assert "yt-dlp[default,deno]==" in reqs
+    assert "faster-whisper" not in reqs, "faster-whisper belongs in requirements-local.txt to keep Docker builds lean"
+    assert (ROOT / "worker" / "requirements-local.txt").is_file()
     assert (ROOT / "database" / "migrations" / "012_worker_heartbeats.sql").is_file()
+
+
+def test_iso_timestamps_use_utc_z_suffix_without_plus_sign():
+    from app.database.repository import _iso_in_seconds, _iso_minutes_ago, _iso_now
+
+    for ts in (_iso_now(), _iso_in_seconds(60), _iso_minutes_ago(20)):
+        assert ts.endswith("Z"), ts
+        assert "+" not in ts, ts
+
+
+def test_validate_accepts_openai_or_groq_fallback_key_symmetrically(monkeypatch):
+    import app.config as cfg
+
+    fake_jwt = _make_jwt({"role": "service_role", "ref": "vvglctljptwqbmktwyai", "exp": 4102444800})
+    monkeypatch.setenv("SUPABASE_URL", "https://vvglctljptwqbmktwyai.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", fake_jwt)
+    prev = {
+        "transcriber": cfg.CONFIG.transcriber,
+        "openai_api_key": cfg.CONFIG.openai_api_key,
+        "groq_api_key": cfg.CONFIG.groq_api_key,
+        "credential_encryption_key": cfg.CONFIG.credential_encryption_key,
+    }
+    try:
+        object.__setattr__(cfg.CONFIG, "transcriber", "openai")
+        object.__setattr__(cfg.CONFIG, "openai_api_key", "")
+        object.__setattr__(cfg.CONFIG, "groq_api_key", "gsk_test_fallback")
+        object.__setattr__(cfg.CONFIG, "credential_encryption_key", "")
+        assert cfg.validate() == []
+
+        object.__setattr__(cfg.CONFIG, "groq_api_key", "")
+        errs = cfg.validate()
+        assert any("No transcription key" in e for e in errs)
+    finally:
+        for k, v in prev.items():
+            object.__setattr__(cfg.CONFIG, k, v)
+
+
+def test_supabase_storage_upload_retries_transient_503_and_fails_fast_on_403(tmp_path):
+    from app.storage.r2_client import Storage, StorageError
+
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"mp4-bytes")
+
+    st = Storage.__new__(Storage)
+    st.driver = "supabase"
+    st.bucket = "ac-media"
+    st._s3 = None
+
+    attempts = 0
+
+    def flaky_handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(503, text="storage restarting")
+        return httpx.Response(200, json={"Key": "ac-media/test.mp4"})
+
+    st._http = httpx.Client(base_url="https://example.supabase.co/storage/v1", transport=httpx.MockTransport(flaky_handler))
+    assert st.upload(clip, "users/u/test.mp4", "video/mp4") == "users/u/test.mp4"
+    assert attempts == 2
+
+    perm_attempts = 0
+
+    def forbidden_handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal perm_attempts
+        perm_attempts += 1
+        return httpx.Response(403, text="Forbidden")
+
+    st._http = httpx.Client(base_url="https://example.supabase.co/storage/v1", transport=httpx.MockTransport(forbidden_handler))
+    with pytest.raises(StorageError) as exc:
+        st.upload(clip, "users/u/test.mp4", "video/mp4")
+    assert exc.value.retryable is False
+    assert perm_attempts == 1
+
+
+def test_main_preflight_check_reports_pass_and_fail_cleanly(monkeypatch):
+    import app.main as main_mod
+    from app.database import repository as repo_mod
+    from app.storage import r2_client as storage_mod
+
+    fake_jwt = _make_jwt({"role": "service_role", "ref": "vvglctljptwqbmktwyai", "exp": 4102444800})
+    monkeypatch.setenv("SUPABASE_URL", "https://vvglctljptwqbmktwyai.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", fake_jwt)
+    monkeypatch.setattr(main_mod, "validate", lambda: [])
+    monkeypatch.setattr(main_mod, "_binary_version_line", lambda b, _f="-version": f"{b} version 7.0")
+    monkeypatch.setattr(main_mod, "_yt_dlp_version", lambda: "2026.12.06")
+    monkeypatch.setattr(repo_mod.repository, "probe_connection", lambda: (True, None, False))
+    monkeypatch.setattr(repo_mod.repository, "count_queued_jobs", lambda: 4)
+    monkeypatch.setattr(repo_mod.repository, "probe_heartbeat_table", lambda: (True, None))
+    monkeypatch.setattr(storage_mod.storage, "probe", lambda: (True, None))
+    assert main_mod.main(["--check"]) == 0
+
+    monkeypatch.setattr(storage_mod.storage, "probe", lambda: (False, "HTTP 403"))
+    assert main_mod.main(["--check"]) == 1

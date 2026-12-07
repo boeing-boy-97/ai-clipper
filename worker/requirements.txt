@@ -1,16 +1,16 @@
-# Core
+# Core worker dependencies (cloud transcription via OpenAI Whisper or Groq).
+# For on-device CPU transcription (TRANSCRIBE_PROVIDER=local), also install:
+#   pip install -r requirements-local.txt
 python-dotenv==1.0.1
 httpx==0.27.2
 tenacity==9.0.0
 cryptography==43.0.3
-# Optional at runtime, used when TRANSCRIBE_PROVIDER=local.  The default CPU
-# mode works without an API key; the selected model downloads once to the host.
-faster-whisper==1.1.0
-# YouTube ingestion (kept current so yt-dlp extractor tracks YouTube changes)
-yt-dlp==2026.12.6
-# Storage (R2 / S3-compatible drive the same SDK)
+# YouTube ingestion — [default,deno] includes yt-dlp-ejs + prebuilt deno JS runtime
+# required by yt-dlp 2026.x to solve YouTube signature / n-parameter challenges.
+yt-dlp[default,deno]==2026.12.6
+# Storage (R2 / S3-compatible uses boto3; Supabase Storage uses httpx)
 boto3==1.35.60
-# Queue (optional; DB polling works without it)
+# Queue wake-up (optional; Postgres ac_jobs polling is authoritative without Redis)
 redis==5.2.0
 # Tests
 pytest==8.3.3

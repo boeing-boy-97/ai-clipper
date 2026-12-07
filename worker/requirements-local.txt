@@ -1,0 +1,3 @@
+# Optional on-device Whisper runtime (~500 MB of ctranslate2/onnxruntime/av).
+# Only needed when TRANSCRIBE_PROVIDER=local; omit for OpenAI / Groq cloud transcription.
+faster-whisper==1.1.0

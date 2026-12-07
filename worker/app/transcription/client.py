@@ -34,8 +34,11 @@ class TranscriptionClient:
         elif api_key or CONFIG.openai_api_key:
             self.provider = "openai"
             self.url, self.key, self.model = OPENAI_URL, (api_key or CONFIG.openai_api_key), (model or "whisper-1")
+        elif CONFIG.groq_api_key:
+            self.provider = "groq"
+            self.url, self.key, self.model = GROQ_URL, CONFIG.groq_api_key, (model or "whisper-large-v3-turbo")
         else:
-            raise TranscriptionError("No transcription API key configured (GROQ_API_KEY or OPENAI_API_KEY)", retryable=False)
+            raise TranscriptionError("No transcription API key configured (OPENAI_API_KEY or GROQ_API_KEY)", retryable=False)
 
     def _local_transcribe(self, audio: Path, language: str | None) -> dict:
         """Run Whisper locally, importing the optional dependency only when selected."""
@@ -43,7 +46,7 @@ class TranscriptionClient:
             from faster_whisper import WhisperModel
         except ImportError as exc:
             raise TranscriptionError(
-                "Local transcription needs faster-whisper. Run: pip install -r requirements.txt",
+                "Local transcription needs faster-whisper. Run: pip install -r requirements-local.txt",
                 retryable=False,
             ) from exc
 
