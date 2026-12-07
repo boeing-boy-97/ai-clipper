@@ -1,19 +1,19 @@
-# Render Blueprint — backend API only.
+# Render Blueprint — Backend API (`web`) + Media Processing Worker (`worker`).
 #
-# If you already created the web service by hand in the Render dashboard,
-# this file changes nothing; it mirrors the settings that service needs:
-#   Root Directory: backend        (Docker context = backend/)
-#   Runtime:        Docker         (Dockerfile defaults to backend/Dockerfile)
-#   Health Check:   /health
-# To use it instead: Dashboard -> New -> Blueprint -> select this repo.
+# Both services MUST point to the SAME Supabase project (`SUPABASE_URL` +
+# legacy `service_role` JWT `SUPABASE_SERVICE_ROLE_KEY`), the SAME `QUEUE_CHANNEL`
+# (`ac:jobs:new`), the SAME `REDIS_URL` (optional — Postgres `ac_jobs` polling is
+# authoritative when Redis is unset), the SAME `CREDENTIAL_ENCRYPTION_KEY`, and
+# the SAME `WORKER_TOKEN`.
 #
-# Render injects PORT itself (default 10000) — the app reads it, so it is
-# deliberately not declared here. Likewise RENDER_EXTERNAL_URL is injected
-# by Render and used as the API public URL fallback in env.ts.
+# To deploy via Blueprint: Render Dashboard -> New -> Blueprint -> select repo.
+# To add the worker manually alongside an existing API service:
+#   New -> Background Worker -> Connect repo -> Runtime: Docker
+#   Root Directory: worker (Dockerfile defaults to worker/Dockerfile)
 #
-# Note: The FFmpeg + yt-dlp media worker lives in worker/ (deploy on Railway/Fly/VPS).
-# The standalone publisher/ container is optional now that the backend API includes an
-# in-process resumable YouTube Shorts & Instagram Reels uploader (IN_PROCESS_PUBLISHER=true).
+# Note: The standalone publisher/ container is optional because the backend API
+# runs an in-process resumable YouTube Shorts & Instagram Reels uploader
+# (`IN_PROCESS_PUBLISHER=true`).
 services:
   - type: web
     name: ai-clipper-api
@@ -32,13 +32,12 @@ services:
         sync: false
       - key: JWT_SECRET
         generateValue: true
-      # Must decode to exactly 32 bytes. Generate with:
-      #   openssl rand -base64 32
-      # The worker/publisher MUST use the SAME value to decrypt stored credentials.
+      # Must decode to exactly 32 bytes (`openssl rand -base64 32`).
+      # MUST match `ai-clipper-worker` so saved /integrations keys decrypt cleanly.
       - key: CREDENTIAL_ENCRYPTION_KEY
         sync: false
-      # Shared secret for worker/publisher -> API internal endpoints.
-      # Copy the exact same value to worker/ (and publisher/ if deployed).
+      # Shared secret for worker -> API internal endpoints.
+      # Copy the exact same value to `ai-clipper-worker`.
       - key: WORKER_TOKEN
         generateValue: true
       # Firebase project ID used to verify incoming Firebase ID tokens.
@@ -52,15 +51,17 @@ services:
       - key: API_PUBLIC_URL
         sync: false
 
-      # ── Storage & optional Redis queue/rate-limiter ───────────────────────
+      # ── Storage & queue (Postgres ac_jobs is authoritative; Redis is wake-up)
       - key: REDIS_URL
         sync: false
+      - key: QUEUE_CHANNEL
+        value: ac:jobs:new
       - key: STORAGE_DRIVER
         value: supabase
       - key: SUPABASE_STORAGE_BUCKET
         value: ac-media
 
-      # ── Video source imports (must match worker/ flags) ───────────────────
+      # ── Video source imports (must match ai-clipper-worker flags) ─────────
       - key: YOUTUBE_DOWNLOAD_ENABLED
         value: "false"
       - key: DRIVE_DOWNLOAD_ENABLED
@@ -69,7 +70,7 @@ services:
       - key: YOUTUBE_API_KEY
         sync: false
 
-      # ── In-process publishing & scheduler (works without separate publisher/) ─
+      # ── In-process publishing & scheduler (works without separate publisher/)
       - key: IN_PROCESS_PUBLISHER
         value: "true"
       - key: INTERNAL_SCHEDULER_ENABLED
@@ -106,3 +107,85 @@ services:
         sync: false
       - key: GEMINI_MODEL
         value: gemini-2.5-flash
+
+  - type: worker
+    name: ai-clipper-worker
+    runtime: docker
+    rootDir: worker
+    # Recommended: starter or standard plan (>= 512MB–2GB RAM for FFmpeg 1080p renders).
+    plan: starter
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: LOG_LEVEL
+        value: INFO
+      # ── Required Supabase config (MUST match ai-clipper-api) ──────────────
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: STORAGE_DRIVER
+        value: supabase
+      - key: SUPABASE_STORAGE_BUCKET
+        value: ac-media
+
+      # ── Queue & concurrency (MUST match ai-clipper-api) ───────────────────
+      # REDIS_URL is optional: if unset, worker polls public.ac_jobs every WORKER_POLL_SECONDS.
+      - key: REDIS_URL
+        sync: false
+      - key: QUEUE_CHANNEL
+        value: ac:jobs:new
+      - key: WORKER_POLL_SECONDS
+        value: "5"
+      - key: MAX_CONCURRENT_JOBS
+        value: "1"
+      - key: STALE_JOB_MINUTES
+        value: "20"
+      - key: WORKER_HEARTBEAT_SECONDS
+        value: "30"
+
+      # ── Shared secrets & internal API hand-off (MUST match ai-clipper-api) ─
+      - key: API_INTERNAL_URL
+        sync: false
+      - key: WORKER_TOKEN
+        sync: false
+      - key: CREDENTIAL_ENCRYPTION_KEY
+        sync: false
+
+      # ── Source ingestion flags (MUST match ai-clipper-api) ────────────────
+      # Set YOUTUBE_DOWNLOAD_ENABLED=true when API has YOUTUBE_DOWNLOAD_ENABLED=true.
+      - key: YOUTUBE_DOWNLOAD_ENABLED
+        value: "false"
+      - key: YOUTUBE_MAX_HEIGHT
+        value: "1080"
+      # Optional: base64-encoded Netscape cookies.txt for authorized creator videos
+      # when YouTube enforces bot checks against datacenter IPs.
+      - key: YOUTUBE_COOKIES_B64
+        sync: false
+      - key: DRIVE_DOWNLOAD_ENABLED
+        value: "false"
+
+      # ── AI transcription & moment detection ───────────────────────────────
+      # Set GROQ_API_KEY or OPENAI_API_KEY here (or save in /integrations with matching
+      # CREDENTIAL_ENCRYPTION_KEY). GEMINI_API_KEY enables AI moment scoring; when unset,
+      # the worker falls back to the built-in heuristic scorer.
+      - key: TRANSCRIBE_PROVIDER
+        value: groq
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: ANALYZE_PROVIDER
+        value: gemini
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+
+      # ── Media safety limits ───────────────────────────────────────────────
+      - key: MAX_VIDEO_SIZE_MB
+        value: "2048"
+      - key: MAX_VIDEO_DURATION_SECONDS
+        value: "7200"
+      - key: TEMP_STORAGE_PATH
+        value: /tmp/ai-clipper

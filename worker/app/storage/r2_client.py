@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 
-from app.config import CONFIG
+from app.config import CONFIG, supabase_auth_headers
 
 log = logging.getLogger(__name__)
 
@@ -30,12 +30,10 @@ class Storage:
             self.bucket = CONFIG.r2_bucket
         else:
             self.bucket = CONFIG.supabase_bucket
+            base_url = CONFIG.supabase_url.rstrip("/")
             self._http = httpx.Client(
-                base_url=f"{CONFIG.supabase_url}/storage/v1",
-                headers={
-                    "apikey": CONFIG.supabase_service_role_key,
-                    "Authorization": f"Bearer {CONFIG.supabase_service_role_key}",
-                },
+                base_url=f"{base_url}/storage/v1" if base_url else "http://unconfigured.invalid/storage/v1",
+                headers=supabase_auth_headers(CONFIG.supabase_service_role_key),
                 timeout=httpx.Timeout(120.0, connect=20.0),
             )
 

@@ -38,9 +38,12 @@ const server = app.listen(env.port, "0.0.0.0", () => {
   // show if Supabase rejects SUPABASE_SERVICE_ROLE_KEY or is unreachable.
   if (isSupabaseConfigured) {
     void evaluateReadiness()
-      .then(({ ready, checks }) => {
+      .then(({ ready, checks, worker }) => {
         if (ready) {
-          logger.info({ supabase: nonSecretSupabaseMeta() }, "Startup readiness probe passed (DB + Auth Admin)");
+          logger.info({ supabase: nonSecretSupabaseMeta(), worker }, "Startup readiness probe passed (DB + Auth Admin)");
+          if (worker.warning) {
+            logger.warn({ worker }, worker.warning);
+          }
         } else {
           logger.error(
             { checks, supabase: nonSecretSupabaseMeta() },

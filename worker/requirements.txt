@@ -6,8 +6,8 @@ cryptography==43.0.3
 # Optional at runtime, used when TRANSCRIBE_PROVIDER=local.  The default CPU
 # mode works without an API key; the selected model downloads once to the host.
 faster-whisper==1.1.0
-# YouTube ingestion
-yt-dlp==2025.1.15
+# YouTube ingestion (kept current so yt-dlp extractor tracks YouTube changes)
+yt-dlp==2026.12.6
 # Storage (R2 / S3-compatible drive the same SDK)
 boto3==1.35.60
 # Queue (optional; DB polling works without it)

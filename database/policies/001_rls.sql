@@ -74,6 +74,7 @@ alter table public.ac_oauth_states        enable row level security;
 alter table public.ac_oauth_app_configs   enable row level security;
 alter table public.ac_provider_credentials enable row level security;
 alter table if exists public.ac_firebase_identities enable row level security;
+alter table if exists public.ac_worker_heartbeats   enable row level security;
 
 select ac_apply_owner_policies('ac_projects', 'user_id');
 select ac_apply_owner_policies('ac_media_sources', 'user_id');

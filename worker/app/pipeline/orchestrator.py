@@ -119,6 +119,8 @@ def _resume_transcript(job: dict):
 def run_process_job(job: dict) -> dict:
     job_id = job["id"]
     project = repository.get_project(job["project_id"])
+    if not project:
+        raise MediaError("Project no longer exists")
     settings = settings_for(job, project)
     state = StateManager(job)
     started = time.time()
@@ -134,13 +136,18 @@ def run_process_job(job: dict) -> dict:
     with Workspace(CONFIG.temp_root, job_id) as ws:
         # 1 ── validate + import
         state.stage("validating", "Checking source and permissions")
-        source = repository.get_source(job["source_id"])
+        source = repository.get_source(job.get("source_id") or "")
         if not source:
             raise MediaError("Media source not found")
+        if source.get("provider") in {"youtube", "drive"} and source.get("authorization_status") != "verified":
+            raise MediaError(
+                "Media source rights confirmation is required before downloading external video."
+            )
 
         state.stage("importing", "Importing original media")
         if source["provider"] == "youtube":
             if not source.get("object_key"):
+                repository.update_source(job["source_id"], {"import_status": "importing", "error_message": None})
                 local = download_youtube(
                     source["external_file_id"], ws.path("input"),
                     on_progress=lambda f: state.intra("importing", f, f"Downloading from YouTube {int(f * 100)}%"),
@@ -148,13 +155,17 @@ def run_process_job(job: dict) -> dict:
             else:
                 local = download_source(source["object_key"], ws.path("input", "source.mp4"))
         elif source["provider"] == "drive":
+            repository.update_source(job["source_id"], {"import_status": "importing", "error_message": None})
             local = download_google_drive(
                 source["external_file_id"], ws.path("input"), job["user_id"],
                 on_progress=lambda f: state.intra("importing", f, f"Downloading from Google Drive {int(f * 100)}%"),
             )
         else:
+            if not source.get("object_key"):
+                raise MediaError("Uploaded media file is missing from storage")
             local = download_source(source["object_key"], ws.path("input", "source.mp4"))
 
+        state.stage("inspecting", "Inspecting video stream and audio")
         info = validate_landed_file(local)
         repository.update_source(job["source_id"], {
             "duration_seconds": info["duration_seconds"], "width": info["width"],
@@ -163,7 +174,7 @@ def run_process_job(job: dict) -> dict:
             "has_audio": info["has_audio"], "size_bytes": info["size_bytes"],
             "import_status": "ready", "authorization_status": "verified", "error_message": None,
         })
-        state.stage("probing", f"Video OK — {info['duration_seconds'] / 60:.1f} min, {info['width']}x{info['height']}")
+        state.intra("inspecting", 1.0, f"Video OK — {info['duration_seconds'] / 60:.1f} min, {info['width']}x{info['height']}")
         mark("MEDIA_INSPECTED")
 
         # 2 ── audio  +  3 ── transcribe
@@ -218,20 +229,20 @@ def run_process_job(job: dict) -> dict:
         transcript = {"segments": segments, **cached}
 
         # 4 ── AI moment detection (with graceful heuristic fallback)
-        state.stage("analyzing", "AI is finding the best moments")
+        state.stage("detecting_moments", "AI is finding the best moments")
         duration = info["duration_seconds"]
         raw: list[dict] = []
         try:
             raw = detect_moments(
                 segments=transcript["segments"], duration=duration, settings=settings,
-                on_progress=lambda d, t: state.intra("analyzing", d / t, f"Analysing section {d}/{t}"),
+                on_progress=lambda d, t: state.intra("detecting_moments", d / t, f"Analysing section {d}/{t}"),
                 api_key=ai_cfg["gemini_key"] or None,
                 model=ai_cfg["analysis_model"],
             )
         except Exception as exc:  # noqa: BLE001 - fall back rather than fail the whole job
             log.warning("AI analysis unavailable (%s); using heuristic scorer", exc)
         if not raw:
-            state.intra("analyzing", 0.9, "AI unavailable — using built-in moment scorer")
+            state.intra("detecting_moments", 0.9, "AI unavailable — using built-in moment scorer")
             raw = heuristic_candidates(
                 transcript["segments"], min_d=settings["min_duration"],
                 max_d=settings["max_duration"], wanted=settings["clip_count"] * 3,
@@ -371,6 +382,8 @@ def run_render_job(job: dict) -> dict:
         raise MediaError("Clip to re-render no longer exists")
     clip = clip_rows[0]
     project = repository.get_project(clip["project_id"])
+    if not project:
+        raise MediaError("Project no longer exists")
     settings = {**settings_for(job, project), **overrides}
 
     sources = repository.select("ac_media_sources", {
@@ -397,7 +410,7 @@ def run_render_job(job: dict) -> dict:
         else:
             local = download_source(source["object_key"], ws.path("input", "source.mp4"))
 
-        state.stage("probing", "Inspecting media")
+        state.stage("inspecting", "Inspecting media")
         info = probe(local)
 
         start = float(overrides.get("start_seconds", clip["start_seconds"]))
@@ -508,12 +521,21 @@ def _fail(job: dict, code: str, message: str) -> None:
     status = repository.fail_job(job, code, message)
     log.error("job %s -> %s (%s): %s", job["id"], status, code, message[:200])
     if status == "failed":
-        repository.update_project(job["project_id"], {"status": "failed"})
-        job_failed(user_id=job["user_id"], job_id=job["id"],
-                   project_id=job["project_id"], message=message)
         if job.get("kind") == "render":
             repository.update("ac_render_jobs", {"job_id": f"eq.{job['id']}"},
                               {"status": "failed", "overrides": {"error": message[:500]}})
+        else:
+            repository.update_project(job["project_id"], {"status": "failed"})
+            if job.get("source_id") and code in {"import_error", "media_error", "transient_network"}:
+                try:
+                    repository.update_source(job["source_id"], {
+                        "import_status": "failed",
+                        "error_message": message[:500],
+                    })
+                except Exception:  # noqa: BLE001 — bookkeeping must not hide failure status
+                    log.warning("could not mark source %s failed", job.get("source_id"))
+        job_failed(user_id=job["user_id"], job_id=job["id"],
+                   project_id=job["project_id"], message=message)
     elif status == "retrying":
         job_retrying(user_id=job["user_id"], job_id=job["id"], project_id=job["project_id"],
                      attempt=int(job.get("attempts") or 1), max_attempts=int(job.get("max_attempts") or 3))
