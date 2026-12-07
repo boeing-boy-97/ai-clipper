@@ -31,13 +31,13 @@
 
 /* the editor keeps the light button system but adapts it to the dark surface */
 .editor .btn--secondary { background: var(--editor-surface-2); border-color: var(--editor-border); color: var(--editor-text); }
-.editor .btn--secondary:hover:not(:disabled) { background: #2c333d; }
+.editor .btn--secondary:hover:not(:disabled) { background: #34322e; }
 .editor .btn--ghost { color: var(--editor-text-muted); }
 .editor .btn--ghost:hover:not(:disabled) { background: var(--editor-surface-2); color: var(--editor-text); }
 .editor .input, .editor .select { background: var(--editor-surface-2); border-color: var(--editor-border); color: var(--editor-text); }
-.editor .input:focus, .editor .select:focus { border-color: var(--editor-accent); box-shadow: 0 0 0 3px rgba(111, 156, 201, 0.28); }
+.editor .input:focus, .editor .select:focus { border-color: var(--editor-accent); box-shadow: 0 0 0 3px rgba(214, 162, 74, 0.28); }
 .editor .label { color: var(--editor-text-muted); }
-.editor .hint { color: #7d8794; }
+.editor .hint { color: #a9a399; }
 .editor .field__error { color: #ff9b9b; }
 
 .editor__body {
@@ -58,7 +58,7 @@
 .editor__canvas {
   position: relative;
   margin: 0 auto;
-  background: #0b0e12;
+  background: #1c1b19;
   border: 1px solid var(--editor-border);
   border-radius: var(--r-md);
   overflow: hidden;
@@ -70,7 +70,7 @@
 .editor__canvas--1-1 { aspect-ratio: 1/1; height: min(52vh, 520px); }
 .editor__canvas--16-9 { aspect-ratio: 16/9; width: min(100%, 900px); }
 .editor__canvas video { width: 100%; height: 100%; object-fit: contain; background: #000; }
-.editor__canvas-empty { display: grid; gap: 8px; place-items: center; color: #6f7a88; font-size: var(--fs-xs); }
+.editor__canvas-empty { display: grid; gap: 8px; place-items: center; color: #a9a399; font-size: var(--fs-xs); }
 .editor__canvas-icon { font-size: 26px; }
 /* Live caption preview — mirrors the ASS styling the renderer will burn in. */
 .editor__caption-preview {
@@ -101,14 +101,14 @@
   height: 34px;
   border-radius: var(--r-sm);
   background:
-    repeating-linear-gradient(90deg, #232a33 0 2px, transparent 2px 10px),
+    repeating-linear-gradient(90deg, #2f2e2b 0 2px, transparent 2px 10px),
     var(--editor-surface-2);
   border: 1px solid var(--editor-border);
   overflow: hidden;
 }
 .editor__range {
   position: absolute; top: 0; bottom: 0;
-  background: rgba(111, 156, 201, 0.30);
+  background: rgba(214, 162, 74, 0.30);
   border-left: 2px solid var(--editor-accent);
   border-right: 2px solid var(--editor-accent);
   min-width: 2px;
@@ -134,14 +134,14 @@
 .editor__panel-section { display: flex; flex-direction: column; gap: var(--s-3); }
 .editor__panel-title {
   font-size: 11px; font-weight: 600; letter-spacing: 0.07em;
-  text-transform: uppercase; color: #8b95a4;
+  text-transform: uppercase; color: #a9a399;
 }
 .editor__grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); }
 
 .editor__cues { display: flex; flex-direction: column; gap: var(--s-2); max-height: 240px; overflow-y: auto; }
 .editor__cues li { display: flex; gap: var(--s-2); font-size: 11.5px; line-height: 1.5; }
 .editor__cue-time { color: var(--editor-accent); flex: 0 0 34px; font-variant-numeric: tabular-nums; }
-.editor__cue-text { color: #b6bfca; }
+.editor__cue-text { color: #c9bfaf; }
 
 .editor .inline-error { background: rgba(180, 35, 24, 0.16); border-color: rgba(255, 155, 155, 0.35); color: #ffb3b3; }
-.editor .inline-note { background: rgba(111, 156, 201, 0.14); border-color: rgba(111, 156, 201, 0.40); color: #c2d6ea; }
+.editor .inline-note { background: rgba(113, 133, 106, 0.14); border-color: rgba(113, 133, 106, 0.40); color: #c9d3bf; }

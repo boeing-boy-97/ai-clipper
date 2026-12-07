@@ -21,7 +21,7 @@
   font-size: 13px; font-weight: 700; color: #fff;
   box-shadow: var(--shadow-brand-sm);
 }
-.sidebar__email { font-size: var(--fs-xs); color: var(--text-muted); font-weight: 500; }
+.sidebar__email { font-size: var(--fs-xs); color: var(--sidebar-muted); font-weight: 500; }
 
 .shell__scrim { display: none; }
 
@@ -48,7 +48,7 @@
     display: block;
     position: fixed;
     inset: 0;
-    background: rgba(16, 21, 30, 0.34);
+    background: rgba(36, 35, 33, 0.34);
     backdrop-filter: blur(2px);
     z-index: 19;
   }
