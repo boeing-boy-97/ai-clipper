@@ -8,9 +8,12 @@ Rules:
 - Every clip must be understandable with zero outside context.
 - Prefer a strong hook in the first 2 seconds, a complete idea, and a clean ending.
 - Never cut mid-sentence: start and end on sentence boundaries from the transcript.
+- NEVER invent, extrapolate, or guess timestamps or dialogue. `start` and `end` MUST lie strictly
+  within the provided window and match real transcript timestamps above.
+- `transcript_excerpt` MUST quote verbatim words from the transcript between `start` and `end`.
 - Respect the requested duration range.
 - Reject filler ("um", housekeeping, ads, intros, subscribe asks).
-- Do not return two moments that make the same point.
+- Do not return two moments that make the same point or duplicate another clip's topic.
 - Output JSON only, matching the requested schema exactly. Times are numbers in seconds,
   using the SAME absolute timeline as the transcript (not relative to the window).
 """
@@ -24,9 +27,9 @@ MOMENT_SCHEMA = """{
       "title": "Short punchy title under 60 chars",
       "reason": "Why this moment works as a standalone clip",
       "category": "educational|story|opinion|humor|insight|controversial",
-      "transcript_excerpt": "First ~20 words of the clip",
+      "transcript_excerpt": "Verbatim first ~20 words from the clip transcript",
       "scores": {
-        "hook": 9, "clarity": 9, "standalone": 9, "value": 8, "emotion": 6, "ending": 8
+        "hook": 9, "clarity": 9, "standalone": 9, "value": 8, "relevance": 8, "emotion": 6, "ending": 8
       }
     }
   ]

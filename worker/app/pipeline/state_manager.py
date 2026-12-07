@@ -34,8 +34,10 @@ STAGE_ORDER: tuple[tuple[str, int], ...] = (
 
 # Backwards-compatible alias map in case any caller emits legacy stage names.
 STAGE_ALIASES: Dict[str, str] = {
+    "downloading": "importing",
     "probing": "inspecting",
     "analyzing": "detecting_moments",
+    "detecting": "detecting_moments",
 }
 
 STAGE_PROGRESS: Dict[str, int] = dict(STAGE_ORDER)

@@ -1,10 +1,32 @@
 import { Router } from "express";
-import { getJob, cancelJob, createRenderJob } from "../services/jobService.js";
+import { z } from "zod";
+import { getJob, cancelJob, listJobs, retryJob } from "../services/jobService.js";
+import { rateLimit } from "../middleware/rateLimit.js";
 
 export const jobRoutes = Router();
 
+jobRoutes.get("/", async (req, res, next) => {
+  try {
+    const projectId =
+      typeof req.query.project_id === "string" && req.query.project_id
+        ? z.string().uuid().parse(req.query.project_id)
+        : undefined;
+    const status =
+      typeof req.query.status === "string" && req.query.status
+        ? z.enum(["queued", "processing", "retrying", "completed", "failed", "cancelled"]).parse(req.query.status)
+        : undefined;
+    const rawLimit = Number(req.query.limit ?? 40);
+    const limit = Number.isFinite(rawLimit) ? rawLimit : 40;
+    res.json({ success: true, data: await listJobs(req.user!.id, { projectId, status, limit }) });
+  } catch (e) { next(e); }
+});
+
 jobRoutes.get("/:id", async (req, res, next) => {
   try { res.json({ success: true, data: await getJob(req.params.id, req.user!.id) }); } catch (e) { next(e); }
+});
+
+jobRoutes.post("/:id/retry", rateLimit({ windowMs: 60_000, max: 15 }), async (req, res, next) => {
+  try { res.json({ success: true, data: await retryJob(req.params.id, req.user!.id) }); } catch (e) { next(e); }
 });
 
 jobRoutes.post("/:id/cancel", async (req, res, next) => {

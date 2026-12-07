@@ -274,7 +274,25 @@ export const api = {
       body: JSON.stringify({ source_id: sourceId, settings, idempotency_key: `${projectId}:${sourceId}` }),
     }),
 
+  listJobs: (params?: { project_id?: string; status?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.project_id) qs.set("project_id", params.project_id);
+    if (params?.status) qs.set("status", params.status);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    return request<Job[]>(`/jobs${qs.toString() ? `?${qs}` : ""}`);
+  },
+
   getJob: (id: string) => request<Job>(`/jobs/${id}`),
+
+  retryJob: (id: string) => request<Job>(`/jobs/${id}/retry`, { method: "POST" }),
+
+  listAllClips: (params?: { project_id?: string; status?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.project_id) qs.set("project_id", params.project_id);
+    if (params?.status) qs.set("status", params.status);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    return request<Clip[]>(`/clips${qs.toString() ? `?${qs}` : ""}`);
+  },
 
   listClips: (projectId: string) => request<Clip[]>(`/projects/${projectId}/clips`),
 
@@ -285,7 +303,7 @@ export const api = {
 
   getClip: (clipId: string) => request<Clip>(`/clips/${clipId}`),
 
-  updateClip: (clipId: string, patch: Partial<Clip>) =>
+  updateClip: (clipId: string, patch: Record<string, unknown>) =>
     request<Clip>(`/clips/${clipId}`, { method: "PATCH", body: JSON.stringify(patch) }),
 
   renderClip: (clipId: string, overrides: Record<string, unknown>) =>

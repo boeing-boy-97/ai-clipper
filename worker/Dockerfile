@@ -3,6 +3,7 @@
 FROM python:3.11-slim
 
 ARG INSTALL_LOCAL_WHISPER=false
+ARG INSTALL_FACE_TRACKING=false
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ffmpeg fonts-dejavu-core curl ca-certificates \
@@ -13,10 +14,13 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     TEMP_STORAGE_PATH=/tmp/ai-clipper
 
-COPY requirements.txt requirements-local.txt ./
+COPY requirements.txt requirements-local.txt requirements-vision.txt ./
 RUN pip install --no-cache-dir -r requirements.txt \
     && if [ "$INSTALL_LOCAL_WHISPER" = "true" ]; then \
          pip install --no-cache-dir -r requirements-local.txt; \
+       fi \
+    && if [ "$INSTALL_FACE_TRACKING" = "true" ]; then \
+         pip install --no-cache-dir -r requirements-vision.txt; \
        fi
 
 COPY app ./app

@@ -374,3 +374,80 @@ def run_forever() -> None:
             jobs_completed,
             jobs_failed,
         )
+
+
+def run_drain(max_jobs: int = 100) -> tuple[int, int]:
+    """Claim and process all currently queued jobs, emit real heartbeats, then exit.
+
+    Useful for one-shot scheduled runners (Cloud Run Jobs, GitHub Actions, manual tests)
+    without modifying the default persistent polling loop (`run_forever`).
+    """
+    global _stop
+    _stop = False
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, _on_signal)
+        signal.signal(signal.SIGINT, _on_signal)
+
+    started_at = datetime.now(timezone.utc).isoformat()
+    completed = 0
+    failed = 0
+    last_error: str | None = None
+    cap = max(1, int(max_jobs))
+    ffmpeg_ok = _check_ffmpeg_available()
+    storage_ok, storage_err = storage.probe()
+
+    def _hb(status: str, proc_status: str, job_id: str | None = None) -> None:
+        _touch_local_heartbeat()
+        repository.upsert_worker_heartbeat(
+            worker_id=CONFIG.worker_id,
+            status=status,
+            processing_status=proc_status,
+            current_job_id=job_id,
+            queue_channel=CONFIG.queue_channel,
+            queue_connected=True,
+            ffmpeg_available=ffmpeg_ok,
+            storage_ready=storage_ok,
+            concurrency=1,
+            active_jobs=1 if job_id else 0,
+            jobs_completed=completed,
+            jobs_failed=failed,
+            youtube_enabled=CONFIG.youtube_download_enabled,
+            drive_enabled=CONFIG.drive_download_enabled,
+            redis_connected=False,
+            last_error=storage_err if not storage_ok else last_error,
+            started_at=started_at,
+        )
+
+    try:
+        _hb("online" if (ffmpeg_ok and storage_ok) else "degraded", "idle")
+        try:
+            _requeue_stale()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("drain stale-job scan failed: %s", exc)
+
+        processed = 0
+        while not _stop and processed < cap:
+            job = repository.claim_job(CONFIG.worker_id)
+            if not job:
+                break
+            processed += 1
+            _hb("busy", "processing", job["id"])
+            outcome = handle_job(job)
+            if isinstance(outcome, tuple) and len(outcome) == 2:
+                ok, err = outcome
+                if ok:
+                    completed += 1
+                else:
+                    failed += 1
+                    if err:
+                        last_error = redact_secrets(str(err))[:400]
+            else:
+                completed += 1
+            _hb("online" if (ffmpeg_ok and storage_ok) else "degraded", "idle")
+    finally:
+        try:
+            _hb("offline", "offline")
+        except Exception:  # noqa: BLE001
+            pass
+    log.info("drain finished worker_id=%s completed=%d failed=%d", CONFIG.worker_id, completed, failed)
+    return completed, failed

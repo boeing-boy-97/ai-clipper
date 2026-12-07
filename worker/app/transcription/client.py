@@ -96,7 +96,12 @@ class TranscriptionClient:
         if audio.stat().st_size > 24 * 1024 * 1024:
             raise TranscriptionError("Audio chunk exceeds 25 MB; reduce TRANSCRIPTION_CHUNK_SECONDS", retryable=False)
 
-        data = {"model": self.model, "response_format": "verbose_json", "temperature": "0"}
+        data: dict[str, object] = {
+            "model": self.model,
+            "response_format": "verbose_json",
+            "temperature": "0",
+            "timestamp_granularities[]": ["segment", "word"],
+        }
         if language and language != "auto":
             data["language"] = language
 

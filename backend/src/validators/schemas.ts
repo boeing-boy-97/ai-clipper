@@ -1,13 +1,36 @@
 import { z } from "zod";
 import { limits } from "../config/env.js";
 
+export const CAPTION_STYLES = [
+  "clean",
+  "bold_keyword",
+  "minimal",
+  "large_social",
+  "word_pop",
+  "hormozi",
+  "pill",
+  "one_word",
+] as const;
+
+export const LAYOUT_MODES = ["crop", "blur_bg", "split", "fit", "auto"] as const;
+
+const editSegmentSchema = z
+  .object({
+    start: z.number().min(0),
+    end: z.number().min(0.5),
+  })
+  .refine((seg) => seg.end > seg.start, { message: "segment end must be after start" });
+
 const settingsObject = z.object({
   clip_count: z.number().int().min(1).max(limits.clipsPerJob).default(5),
   min_duration: z.number().min(limits.minClipSeconds).max(limits.maxClipSeconds).default(30),
   max_duration: z.number().min(limits.minClipSeconds).max(limits.maxClipSeconds).default(60),
   aspect_ratio: z.enum(["9:16", "1:1", "16:9"]).default("9:16"),
   captions: z.boolean().default(true),
-  caption_style: z.enum(["clean", "bold_keyword", "minimal", "large_social"]).default("bold_keyword"),
+  caption_style: z.enum(CAPTION_STYLES).default("bold_keyword"),
+  layout_mode: z.enum(LAYOUT_MODES).default("crop"),
+  auto_reframe: z.boolean().default(false),
+  hook_overlay: z.boolean().default(false),
   language: z.string().min(1).default("auto"),
   content_type: z
     .enum(["podcast", "interview", "tutorial", "education", "commentary"])
@@ -59,37 +82,37 @@ export const processSchema = z.object({
   idempotency_key: z.string().min(1).max(120).optional(),
 });
 
+const renderStyleFields = {
+  aspect_ratio: z.enum(["9:16", "1:1", "16:9"]).optional(),
+  caption_style: z.enum(CAPTION_STYLES).optional(),
+  /** Caption & layout styling applied by the FFmpeg worker (see render_options). */
+  caption_font: z.enum(["Inter", "DejaVu Sans", "Roboto", "Montserrat", "System"]).optional(),
+  caption_size: z.number().int().min(28).max(120).optional(),
+  caption_color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use #RRGGBB").optional(),
+  caption_background: z.boolean().optional(),
+  keyword_highlight_color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use #RRGGBB").optional(),
+  caption_position: z.enum(["bottom", "middle", "top"]).optional(),
+  crop_bias: z.number().min(0).max(1).optional(),
+  layout_mode: z.enum(LAYOUT_MODES).optional(),
+  auto_reframe: z.boolean().optional(),
+  hook_text: z.string().max(120).optional(),
+  hook_duration: z.number().min(1).max(10).optional(),
+  edit_segments: z.array(editSegmentSchema).max(12).optional(),
+};
+
 export const clipPatchSchema = z.object({
   title: z.string().min(1).max(200).optional(),
   caption_text: z.string().max(5000).optional(),
   start_seconds: z.number().min(0).optional(),
   end_seconds: z.number().min(0).optional(),
-  aspect_ratio: z.enum(["9:16", "1:1", "16:9"]).optional(),
-  caption_style: z.enum(["clean", "bold_keyword", "minimal", "large_social"]).optional(),
-  /** Caption styling the worker applies when burning subtitles in (see render_options). */
-  caption_font: z.enum(["Inter", "DejaVu Sans", "Roboto", "Montserrat", "System"]).optional(),
-  caption_size: z.number().int().min(28).max(120).optional(),
-  caption_color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use #RRGGBB").optional(),
-  caption_background: z.boolean().optional(),
-  keyword_highlight_color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use #RRGGBB").optional(),
-  caption_position: z.enum(["bottom", "middle", "top"]).optional(),
-  crop_bias: z.number().min(0).max(1).optional(),
+  ...renderStyleFields,
 });
 
 export const renderSchema = z.object({
   start_seconds: z.number().min(0).optional(),
   end_seconds: z.number().min(0).optional(),
-  aspect_ratio: z.enum(["9:16", "1:1", "16:9"]).optional(),
   caption_text: z.string().max(5000).optional(),
-  caption_style: z.enum(["clean", "bold_keyword", "minimal", "large_social"]).optional(),
-  /** Caption styling the worker applies when burning subtitles in (see render_options). */
-  caption_font: z.enum(["Inter", "DejaVu Sans", "Roboto", "Montserrat", "System"]).optional(),
-  caption_size: z.number().int().min(28).max(120).optional(),
-  caption_color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use #RRGGBB").optional(),
-  caption_background: z.boolean().optional(),
-  keyword_highlight_color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use #RRGGBB").optional(),
-  caption_position: z.enum(["bottom", "middle", "top"]).optional(),
-  crop_bias: z.number().min(0).max(1).optional(),
+  ...renderStyleFields,
 }).refine((r) => r.start_seconds === undefined || r.end_seconds === undefined || r.end_seconds > r.start_seconds, {
   message: "end_seconds must be greater than start_seconds",
   path: ["end_seconds"],

@@ -170,6 +170,64 @@ export async function getJob(jobId: string, userId: string) {
   return { ...job, completed_clips: clipCount ?? 0, clips: clips ?? [] };
 }
 
+export async function listJobs(
+  userId: string,
+  filters?: { projectId?: string; status?: string; limit?: number },
+) {
+  let query = supabaseAdmin
+    .from("ac_jobs")
+    .select("*")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(Math.max(1, Math.min(100, filters?.limit ?? 40)));
+  if (filters?.projectId) query = query.eq("project_id", filters.projectId);
+  if (filters?.status) query = query.eq("status", filters.status);
+  const { data, error } = await query;
+  if (error) throw serverError(error.message);
+  return data ?? [];
+}
+
+export async function retryJob(jobId: string, userId: string) {
+  const { data: job, error } = await supabaseAdmin.from("ac_jobs").select("*").eq("id", jobId).maybeSingle();
+  if (error) throw serverError(error.message);
+  if (!job || job.user_id !== userId) throw notFound("Job not found");
+  if (!["failed", "cancelled"].includes(job.status)) {
+    throw conflict(`Only failed or cancelled jobs can be retried (current status: ${job.status})`);
+  }
+  const { data: updated, error: uErr } = await supabaseAdmin
+    .from("ac_jobs")
+    .update({
+      status: "queued",
+      stage: "queued",
+      progress: 0,
+      attempts: 0,
+      locked_by: null,
+      locked_at: null,
+      heartbeat_at: null,
+      next_attempt_at: null,
+      finished_at: null,
+      error_code: null,
+      error_message: null,
+      message: "Re-queued by user",
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", jobId)
+    .eq("user_id", userId)
+    .select("*")
+    .single();
+  if (uErr) throw serverError(uErr.message);
+
+  if (job.kind === "process" && job.project_id) {
+    await supabaseAdmin
+      .from("ac_projects")
+      .update({ status: "processing" })
+      .eq("id", job.project_id)
+      .eq("user_id", userId);
+  }
+  await enqueueSignal(jobId, (job.kind === "render" ? "render" : "process"), job.project_id);
+  return updated;
+}
+
 export async function cancelJob(jobId: string, userId: string) {
   const { data: job, error } = await supabaseAdmin.from("ac_jobs").select("*").eq("id", jobId).maybeSingle();
   if (error) throw serverError(error.message);

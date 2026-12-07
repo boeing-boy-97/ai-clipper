@@ -1,10 +1,27 @@
 import { Router } from "express";
+import { z } from "zod";
 import { clipPatchSchema, renderSchema } from "../validators/schemas.js";
-import { deleteClip, getClip, getDownloadUrl, updateClip } from "../services/clipService.js";
+import { deleteClip, getClip, getDownloadUrl, listUserClips, updateClip } from "../services/clipService.js";
 import { createRenderJob } from "../services/jobService.js";
 import { rateLimit } from "../middleware/rateLimit.js";
 
 export const clipRoutes = Router();
+
+clipRoutes.get("/", async (req, res, next) => {
+  try {
+    const projectId =
+      typeof req.query.project_id === "string" && req.query.project_id
+        ? z.string().uuid().parse(req.query.project_id)
+        : undefined;
+    const status =
+      typeof req.query.status === "string" && req.query.status
+        ? z.enum(["queued", "rendering", "completed", "failed"]).parse(req.query.status)
+        : undefined;
+    const rawLimit = Number(req.query.limit ?? 50);
+    const limit = Number.isFinite(rawLimit) ? rawLimit : 50;
+    res.json({ success: true, data: await listUserClips(req.user!.id, { projectId, status, limit }) });
+  } catch (e) { next(e); }
+});
 
 clipRoutes.get("/:id", async (req, res, next) => {
   try { res.json({ success: true, data: await getClip(req.params.id, req.user!.id) }); } catch (e) { next(e); }

@@ -17,12 +17,15 @@ from app.ingestion.google_drive_importer import ImportError_ as DriveImportError
 from app.ingestion.youtube_importer import ImportError_, download_youtube
 from app.media.audio_extractor import extract_audio
 from app.media.probe import MediaError, probe
+from app.media.scene_detector import detect_scenes
+from app.media.subject_tracker import analyze_framing, resolve_layout
 from app.media.thumbnail import make_thumbnail
 from app.notifications.notifier import job_completed, job_failed, job_retrying
 from app.pipeline import checkpoints
 from app.pipeline.state_manager import StageCancelled, StateManager
+from app.rendering.cropper import SAFE_LAYOUTS
 from app.rendering.output_validator import validate_output
-from app.rendering.renderer import render_clip
+from app.rendering.renderer import normalize_edit_segments, render_clip
 from app.scoring.candidate_validator import validate as validate_candidates
 from app.scoring.clip_scorer import heuristic_candidates, select_best
 from app.storage.cleanup import Workspace
@@ -58,7 +61,7 @@ def render_options(settings: dict) -> dict:
         bias = float(settings.get("crop_bias", 0.5))
     except (TypeError, ValueError):
         bias = 0.5
-    return {
+    opts: dict = {
         "font": settings.get("caption_font"),
         "font_size": size,
         "text_color": settings.get("caption_color"),
@@ -67,6 +70,25 @@ def render_options(settings: dict) -> dict:
         "position": settings.get("caption_position") if settings.get("caption_position") in SAFE_POSITIONS else "bottom",
         "crop_bias": max(0.0, min(1.0, bias)),
     }
+    if settings.get("layout_mode") is not None:
+        raw_layout = str(settings.get("layout_mode") or "crop").strip().lower()
+        opts["layout_mode"] = raw_layout if raw_layout in SAFE_LAYOUTS else "crop"
+    if settings.get("hook_text") is not None:
+        hook_clean = " ".join(str(settings.get("hook_text") or "").split()).strip()[:120]
+        if hook_clean:
+            opts["hook_text"] = hook_clean
+    if settings.get("hook_duration") is not None:
+        try:
+            opts["hook_duration"] = max(1.0, min(10.0, float(settings["hook_duration"])))
+        except (TypeError, ValueError):
+            opts["hook_duration"] = 3.5
+    if settings.get("auto_reframe") is not None:
+        opts["auto_reframe"] = bool(settings.get("auto_reframe"))
+    if settings.get("edit_segments") is not None:
+        norm = normalize_edit_segments(settings.get("edit_segments"))
+        if norm:
+            opts["edit_segments"] = norm
+    return opts
 
 
 def settings_for(job: dict, project: dict) -> dict:
@@ -106,7 +128,13 @@ def _resume_transcript(job: dict):
     if not segs:
         return None, None, None
     segments = [
-        {"idx": r["idx"], "start": float(r["start_seconds"]), "end": float(r["end_seconds"]), "text": r["text"]}
+        {
+            "idx": r["idx"],
+            "start": float(r["start_seconds"]),
+            "end": float(r["end_seconds"]),
+            "text": r["text"],
+            **({"words": r["words"]} if r.get("words") else {}),
+        }
         for r in segs
     ]
     return transcript["id"], segments, {
@@ -212,7 +240,13 @@ def run_process_job(job: dict) -> dict:
                     "word_count": fresh["word_count"], "status": "ready",
                 },
                 [
-                    {"idx": s["idx"], "start_seconds": s["start"], "end_seconds": s["end"], "text": s["text"][:2000]}
+                    {
+                        "idx": s["idx"],
+                        "start_seconds": s["start"],
+                        "end_seconds": s["end"],
+                        "text": s["text"][:2000],
+                        "words": s.get("words") or None,
+                    }
                     for s in fresh["segments"]
                 ],
             )
@@ -249,11 +283,18 @@ def run_process_job(job: dict) -> dict:
                 max_d=settings["max_duration"], wanted=settings["clip_count"] * 3,
             )
 
-        # 5 ── validate + score + select
+        # 5 ── scene boundaries + validate + score + select
         state.stage("scoring", "Scoring and ranking candidate clips")
+        scenes: list[float] = []
+        if settings.get("scene_detection", True):
+            try:
+                scenes = detect_scenes(local, max_duration=min(duration, 3600.0))
+            except Exception as exc:  # noqa: BLE001 — optional polish, never fail job
+                log.warning("scene detection error ignored: %s", exc)
         valid, rejected = validate_candidates(
             raw, segments=transcript["segments"], duration=duration,
             min_duration=settings["min_duration"], max_duration=settings["max_duration"],
+            scenes=scenes,
         )
         chosen = select_best(valid, wanted=settings["clip_count"])
         if not chosen:
@@ -292,11 +333,28 @@ def run_process_job(job: dict) -> dict:
             }
             stored = repository.upsert_clip(clip_row)
             try:
+                clip_opts = dict(style_options)
+                req_layout = clip_opts.get("layout_mode") or "crop"
+                if req_layout == "auto" or clip_opts.get("auto_reframe"):
+                    framing = analyze_framing(
+                        local, cand["start"], cand["end"],
+                        fallback_bias=float(clip_opts.get("crop_bias", 0.5)),
+                    )
+                    resolved_layout, resolved_bias = resolve_layout(
+                        req_layout, aspect_ratio=settings["aspect_ratio"], framing=framing,
+                    )
+                    clip_opts["layout_mode"] = resolved_layout
+                    clip_opts["crop_bias"] = resolved_bias
+                # Optionally show AI-detected hook overlay when explicitly enabled
+                if settings.get("hook_overlay") and not clip_opts.get("hook_text") and cand.get("hook"):
+                    clip_opts["hook_text"] = str(cand["hook"])[:120]
+
                 result = render_clip(
                     source=local, dest=out_video, start=cand["start"], end=cand["end"],
                     aspect_ratio=settings["aspect_ratio"], caption_style=settings["caption_style"],
                     segments=transcript["segments"], captions=bool(settings["captions"]),
-                    style_options=style_options,
+                    style_options=clip_opts,
+                    has_audio=bool(info.get("has_audio", True)),
                 )
                 from app.rendering.cropper import output_size
                 w, h = output_size(settings["aspect_ratio"])
@@ -304,6 +362,8 @@ def run_process_job(job: dict) -> dict:
                     result.video, expected_width=w, expected_height=h,
                     expected_duration=cand["end"] - cand["start"],
                 )
+                if info.get("has_audio") and meta.get("has_audio") is False:
+                    raise MediaError("Rendered clip lost its audio stream")
                 thumb = make_thumbnail(result.video, ws.path("thumbnails", f"clip-{i + 1:03d}.jpg"),
                                        at_seconds=result.thumbnail_from)
                 rendered.append({
@@ -408,7 +468,8 @@ def run_render_job(job: dict) -> dict:
     project = repository.get_project(clip["project_id"])
     if not project:
         raise MediaError("Project no longer exists")
-    settings = {**settings_for(job, project), **overrides}
+    pending_style = clip.get("pending_style") if isinstance(clip.get("pending_style"), dict) else {}
+    settings = {**settings_for(job, project), **pending_style, **overrides}
 
     sources = repository.select("ac_media_sources", {
         "project_id": f"eq.{clip['project_id']}", "order": "created_at.desc", "limit": "1",
@@ -423,7 +484,15 @@ def run_render_job(job: dict) -> dict:
         rows = repository.select("ac_transcript_segments", {
             "transcript_id": f"eq.{transcripts[0]['id']}", "order": "idx.asc", "limit": "5000",
         })
-        segments = [{"start": float(r["start_seconds"]), "end": float(r["end_seconds"]), "text": r["text"]} for r in rows]
+        segments = [
+            {
+                "start": float(r["start_seconds"]),
+                "end": float(r["end_seconds"]),
+                "text": r["text"],
+                **({"words": r["words"]} if r.get("words") else {}),
+            }
+            for r in rows
+        ]
 
     with Workspace(CONFIG.temp_root, job["id"]) as ws:
         state.stage("importing", "Fetching original media")
@@ -441,21 +510,60 @@ def run_render_job(job: dict) -> dict:
         end = float(overrides.get("end_seconds", clip["end_seconds"]))
         start = max(0.0, min(start, info.duration_seconds - 2))
         end = max(start + 2, min(end, info.duration_seconds))
-        if end - start > 195:
+
+        opts = render_options(settings)
+        norm_segs = normalize_edit_segments(opts.get("edit_segments"), max_duration=info.duration_seconds)
+        if norm_segs:
+            opts["edit_segments"] = norm_segs
+            expected_duration = sum(s["end"] - s["start"] for s in norm_segs)
+            start = norm_segs[0]["start"]
+            end = norm_segs[-1]["end"]
+        else:
+            expected_duration = end - start
+
+        if expected_duration > 195:
             raise MediaError("Clips cannot be longer than 195 seconds")
+
+        target_aspect = overrides.get("aspect_ratio", clip.get("aspect_ratio") or "9:16")
+        target_style = overrides.get("caption_style", clip.get("caption_style") or "bold_keyword")
+
+        req_layout = opts.get("layout_mode") or "crop"
+        if req_layout == "auto" or opts.get("auto_reframe"):
+            framing = analyze_framing(
+                local, start, end, fallback_bias=float(opts.get("crop_bias", 0.5)),
+            )
+            resolved_layout, resolved_bias = resolve_layout(
+                req_layout, aspect_ratio=target_aspect, framing=framing,
+            )
+            opts["layout_mode"] = resolved_layout
+            opts["crop_bias"] = resolved_bias
+
+        # Honour edited caption_text whenever explicitly supplied in overrides (and non-empty)
+        custom_caption = None
+        if "caption_text" in overrides and overrides["caption_text"] is not None:
+            cand_caption = str(overrides["caption_text"]).strip()
+            orig_caption = str(clip.get("caption_text") or "").strip()
+            if cand_caption and cand_caption != orig_caption:
+                custom_caption = cand_caption
 
         state.stage("rendering", "Re-rendering clip")
         result = render_clip(
             source=local, dest=ws.path("clips", "clip.mp4"), start=start, end=end,
-            aspect_ratio=overrides.get("aspect_ratio", clip.get("aspect_ratio") or "9:16"),
-            caption_style=overrides.get("caption_style", clip.get("caption_style") or "bold_keyword"),
+            aspect_ratio=target_aspect,
+            caption_style=target_style,
             segments=segments, captions=bool(settings.get("captions", True)),
-            style_options=render_options(settings),
+            style_options=opts,
+            custom_caption_text=custom_caption,
+            has_audio=bool(info.has_audio),
         )
         from app.rendering.cropper import output_size
-        w, h = output_size(overrides.get("aspect_ratio", clip.get("aspect_ratio") or "9:16"))
-        meta = validate_output(result.video, expected_width=w, expected_height=h,
-                               expected_duration=end - start)
+        w, h = output_size(target_aspect)
+        meta = validate_output(
+            result.video, expected_width=w, expected_height=h,
+            expected_duration=result.duration_seconds or expected_duration,
+        )
+        if info.has_audio and meta.get("has_audio") is False:
+            raise MediaError("Rendered clip lost its audio stream")
         thumb = make_thumbnail(result.video, ws.path("thumbnails", "clip.jpg"), at_seconds=1.0)
 
         state.stage("uploading", "Uploading new version")
@@ -509,6 +617,26 @@ def _handoff_to_publishing(job: dict) -> None:
         log.warning("publishing hand-off for run %s failed: %s", run_id, exc)
 
 
+def _emit_webhook_event(event: str, user_id: str, data: dict) -> None:
+    """Best-effort internal call to dispatch user-configured outbound webhooks."""
+    if not CONFIG.api_internal_url or not CONFIG.worker_token or not user_id:
+        return
+    url = f"{CONFIG.api_internal_url.rstrip('/')}/api/v1/developer/internal/webhook-event"
+    try:
+        import httpx
+
+        with httpx.Client(timeout=10.0) as client:
+            r = client.post(
+                url,
+                headers={"x-worker-token": CONFIG.worker_token, "content-type": "application/json"},
+                json={"event": event, "user_id": user_id, "data": data},
+            )
+        if r.status_code >= 400:
+            log.warning("webhook relay %s -> %s %s", event, r.status_code, r.text[:160])
+    except Exception as exc:  # noqa: BLE001 — webhooks never fail a finished job
+        log.warning("webhook relay %s failed: %s", event, exc)
+
+
 def run_job(job: dict) -> dict:
     kind = job.get("kind", "process")
     try:
@@ -518,6 +646,12 @@ def run_job(job: dict) -> dict:
             result = run_process_job(job)
         repository.complete_job(job["id"], result)
         _handoff_to_publishing(job)
+        event_name = "clip.rendered" if kind == "render" else "job.completed"
+        _emit_webhook_event(
+            event_name,
+            str(job.get("user_id") or ""),
+            {"job_id": job["id"], "project_id": job.get("project_id"), "kind": kind, **result},
+        )
         return result
     except StageCancelled:
         log.warning("job %s cancelled", job["id"])
@@ -560,6 +694,17 @@ def _fail(job: dict, code: str, message: str) -> None:
                     log.warning("could not mark source %s failed", job.get("source_id"))
         job_failed(user_id=job["user_id"], job_id=job["id"],
                    project_id=job["project_id"], message=message)
+        _emit_webhook_event(
+            "job.failed",
+            str(job.get("user_id") or ""),
+            {
+                "job_id": job["id"],
+                "project_id": job.get("project_id"),
+                "kind": job.get("kind", "process"),
+                "error_code": code,
+                "error_message": message[:500],
+            },
+        )
     elif status == "retrying":
         job_retrying(user_id=job["user_id"], job_id=job["id"], project_id=job["project_id"],
                      attempt=int(job.get("attempts") or 1), max_attempts=int(job.get("max_attempts") or 3))

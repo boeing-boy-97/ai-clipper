@@ -191,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     from app.database.repository import repository
-    from app.queue.consumer import run_forever
+    from app.queue.consumer import run_drain, run_forever
     from app.storage.r2_client import storage
 
     log.info(
@@ -248,6 +248,18 @@ def main(argv: list[str] | None = None) -> int:
             "storage startup check degraded (%s) — worker heartbeat will report degraded until reachable",
             st_err,
         )
+
+    if "--drain" in args:
+        max_jobs = 100
+        for a in args:
+            if a.startswith("--max-jobs="):
+                try:
+                    max_jobs = max(1, int(a.split("=", 1)[1]))
+                except ValueError:
+                    pass
+        completed, failed = run_drain(max_jobs=max_jobs)
+        log.info("worker --drain exited completed=%d failed=%d", completed, failed)
+        return 1 if failed > 0 and completed == 0 else 0
 
     run_forever()
     return 0

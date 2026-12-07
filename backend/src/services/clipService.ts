@@ -2,10 +2,11 @@ import { supabaseAdmin } from "../config/supabase.js";
 import { storage } from "./storageService.js";
 import { notFound, forbidden, serverError, badRequest } from "../utils/errors.js";
 
-/** Keys that only affect rendering; they live on the render job, not on ac_clips. */
+/** Keys that only affect rendering; they live in `pending_style` / render job overrides, not columns on ac_clips. */
 const STYLE_KEYS = [
   "caption_font", "caption_size", "caption_color", "caption_background",
   "keyword_highlight_color", "caption_position", "crop_bias",
+  "layout_mode", "auto_reframe", "hook_text", "hook_duration", "edit_segments",
 ] as const;
 
 export function splitStyleFields(patch: Record<string, unknown>) {
@@ -41,6 +42,29 @@ export async function listClips(projectId: string, userId: string) {
   );
 }
 
+export async function listUserClips(
+  userId: string,
+  filters?: { projectId?: string; status?: string; limit?: number },
+) {
+  let query = supabaseAdmin
+    .from("ac_clips")
+    .select("*")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(Math.max(1, Math.min(100, filters?.limit ?? 50)));
+  if (filters?.projectId) query = query.eq("project_id", filters.projectId);
+  if (filters?.status) query = query.eq("status", filters.status);
+  const { data, error } = await query;
+  if (error) throw serverError(error.message);
+  return Promise.all(
+    (data ?? []).map(async (c) => ({
+      ...c,
+      preview_url: c.status === "completed" && c.object_key ? await storage.createDownloadUrl(c.object_key) : null,
+      thumbnail_url: c.thumbnail_key ? await storage.createDownloadUrl(c.thumbnail_key) : null,
+    })),
+  );
+}
+
 export async function getClip(clipId: string, userId: string) {
   const clip = await assertClipOwner(clipId, userId);
 
@@ -57,16 +81,26 @@ export async function getClip(clipId: string, userId: string) {
     .eq("project_id", clip.project_id).eq("user_id", userId)
     .order("created_at", { ascending: false }).limit(1).maybeSingle();
 
+  const { data: sourceRow } = await supabaseAdmin
+    .from("ac_media_sources").select("duration_seconds")
+    .eq("project_id", clip.project_id).eq("user_id", userId)
+    .order("created_at", { ascending: false }).limit(1).maybeSingle();
+
+  // Include +/- 30s surrounding transcript context so users can expand clip trim points using real words.
+  const padStart = Math.max(0, Number(clip.start_seconds ?? 0) - 30);
+  const padEnd = Number(clip.end_seconds ?? 0) + 30;
   const segments = transcript
     ? (await supabaseAdmin
-        .from("ac_transcript_segments").select("start_seconds, end_seconds, text, idx")
+        .from("ac_transcript_segments").select("start_seconds, end_seconds, text, words, idx")
         .eq("transcript_id", transcript.id)
-        .gte("end_seconds", clip.start_seconds).lte("start_seconds", clip.end_seconds)
-        .order("idx")).data
+        .gte("end_seconds", padStart).lte("start_seconds", padEnd)
+        .order("idx")
+        .limit(400)).data
     : [];
 
   return {
     ...clip,
+    source_duration_seconds: sourceRow?.duration_seconds ?? null,
     preview_url: clip.object_key ? await storage.createDownloadUrl(clip.object_key) : null,
     thumbnail_url: clip.thumbnail_key ? await storage.createDownloadUrl(clip.thumbnail_key) : null,
     segments: segments ?? [],
@@ -83,7 +117,11 @@ export async function updateClip(clipId: string, userId: string, patch: Record<s
   const { styleFields, ...columns } = splitStyleFields(patch);
   const pending: Record<string, unknown> = { ...columns };
   if (Object.keys(styleFields).length) {
-    pending.pending_style = styleFields;
+    const existingStyle =
+      clip.pending_style && typeof clip.pending_style === "object"
+        ? (clip.pending_style as Record<string, unknown>)
+        : {};
+    pending.pending_style = { ...existingStyle, ...styleFields };
   }
   if (!Object.keys(pending).length) return clip;
   const { data, error } = await supabaseAdmin

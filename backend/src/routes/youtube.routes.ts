@@ -3,10 +3,13 @@ import { z } from "zod";
 import { fetchYoutubeMetadata, extractYoutubeId } from "../services/youtubeService.js";
 import { validateYoutubeSchema } from "../validators/schemas.js";
 import { env } from "../config/env.js";
+import { rateLimit } from "../middleware/rateLimit.js";
 
 export const youtubeRoutes = Router();
 
-youtubeRoutes.post("/validate", async (req, res, next) => {
+const publicYoutubeLimit = rateLimit({ windowMs: 60_000, max: 30 });
+
+youtubeRoutes.post("/validate", publicYoutubeLimit, async (req, res, next) => {
   try {
     const { url } = validateYoutubeSchema.parse(req.body);
     const id = extractYoutubeId(url);
@@ -19,7 +22,7 @@ youtubeRoutes.post("/validate", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-youtubeRoutes.get("/:id/metadata", async (req, res, next) => {
+youtubeRoutes.get("/:id/metadata", publicYoutubeLimit, async (req, res, next) => {
   try {
     const id = z.string().regex(/^[A-Za-z0-9_-]{11}$/).parse(req.params.id);
     const meta = await fetchYoutubeMetadata(`https://www.youtube.com/watch?v=${id}`);

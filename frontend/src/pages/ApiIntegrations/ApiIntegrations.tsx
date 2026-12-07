@@ -1,6 +1,15 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { integrationsApi, type PipelineStatus, type ProviderInfo, type Credential } from "../../services/integrations";
+import {
+  developerApi,
+  integrationsApi,
+  type Credential,
+  type DeveloperApiKey,
+  type DeveloperWebhook,
+  type PipelineStatus,
+  type ProviderInfo,
+  type WebhookEventName,
+} from "../../services/integrations";
 import { DEMO } from "../../services/api";
 import { Card } from "../../components/layout/Card";
 import { Button } from "../../components/forms/Button";
@@ -20,16 +29,28 @@ export default function ApiIntegrations() {
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [apiKeys, setApiKeys] = useState<DeveloperApiKey[]>([]);
+  const [webhooks, setWebhooks] = useState<DeveloperWebhook[]>([]);
+  const [newKeyName, setNewKeyName] = useState("");
+  const [newKeyReadOnly, setNewKeyReadOnly] = useState(false);
+  const [createdKeyOnce, setCreatedKeyOnce] = useState<string | null>(null);
+  const [newHookName, setNewHookName] = useState("");
+  const [newHookUrl, setNewHookUrl] = useState("");
+  const [createdSecretOnce, setCreatedSecretOnce] = useState<string | null>(null);
 
   async function load() {
     if (DEMO) { setData({ role: "user", byok_allowed: false, providers: [] }); setStatus(null); setErr(null); setLoading(false); return; }
     try {
-      const [prov, st] = await Promise.all([
+      const [prov, st, keys, hooks] = await Promise.all([
         integrationsApi.providers(),
         integrationsApi.status().catch(() => null),
+        developerApi.listApiKeys().catch(() => []),
+        developerApi.listWebhooks().catch(() => []),
       ]);
       setData(prov);
       setStatus(st);
+      setApiKeys(keys);
+      setWebhooks(hooks);
       setErr(null);
     }
     catch (e) { setErr(e instanceof Error ? e.message : "Could not load integrations"); }
@@ -74,6 +95,89 @@ export default function ApiIntegrations() {
     try { await integrationsApi.remove(cred.id); await load(); }
     catch (e) { setErr(e instanceof Error ? e.message : "Could not delete the credential"); }
     finally { setBusy(null); }
+  }
+
+  async function handleCreateApiKey() {
+    const name = newKeyName.trim();
+    if (!name) return;
+    setBusy("create-api-key"); setErr(null); setCreatedKeyOnce(null);
+    try {
+      const created = await developerApi.createApiKey({
+        name,
+        scopes: newKeyReadOnly ? ["read"] : ["read", "write"],
+      });
+      setNewKeyName("");
+      if (created.api_key) setCreatedKeyOnce(created.api_key);
+      setNotice(`API key "${created.name}" created. Copy it now — it will never be shown again.`);
+      await load();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not create API key");
+    } finally { setBusy(null); }
+  }
+
+  async function handleRevokeApiKey(key: DeveloperApiKey) {
+    if (!confirm(`Revoke API key "${key.name}" (${key.key_prefix}…)? Existing automation calls using it will immediately receive HTTP 401.`)) return;
+    setBusy(key.id); setErr(null);
+    try {
+      await developerApi.revokeApiKey(key.id);
+      setNotice(`Revoked API key "${key.name}".`);
+      await load();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not revoke API key");
+    } finally { setBusy(null); }
+  }
+
+  async function handleCreateWebhook() {
+    const name = newHookName.trim();
+    const url = newHookUrl.trim();
+    if (!name || !url) return;
+    setBusy("create-webhook"); setErr(null); setCreatedSecretOnce(null);
+    try {
+      const events: WebhookEventName[] = ["job.completed", "job.failed", "clip.rendered", "publish.completed"];
+      const created = await developerApi.createWebhook({ name, url, events });
+      setNewHookName(""); setNewHookUrl("");
+      if (created.signing_secret) setCreatedSecretOnce(created.signing_secret);
+      setNotice(`Webhook "${created.name}" registered. Copy its HMAC signing secret now.`);
+      await load();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not register webhook");
+    } finally { setBusy(null); }
+  }
+
+  async function handleTestWebhook(hook: DeveloperWebhook) {
+    setBusy(hook.id); setErr(null); setNotice(null);
+    try {
+      const r = await developerApi.testWebhook(hook.id);
+      setNotice(
+        r.ok
+          ? `Test webhook delivered to "${hook.name}" (HTTP ${r.status_code}, ${r.duration_ms}ms).`
+          : `Test webhook to "${hook.name}" failed: ${r.error ?? `HTTP ${r.status_code}`}`,
+      );
+      await load();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not send test webhook");
+    } finally { setBusy(null); }
+  }
+
+  async function handleToggleWebhook(hook: DeveloperWebhook) {
+    setBusy(hook.id); setErr(null);
+    try {
+      await developerApi.updateWebhook(hook.id, { enabled: !hook.enabled });
+      await load();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not update webhook");
+    } finally { setBusy(null); }
+  }
+
+  async function handleDeleteWebhook(hook: DeveloperWebhook) {
+    if (!confirm(`Delete webhook "${hook.name}"?`)) return;
+    setBusy(hook.id); setErr(null);
+    try {
+      await developerApi.deleteWebhook(hook.id);
+      await load();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not delete webhook");
+    } finally { setBusy(null); }
   }
 
   return (
@@ -280,6 +384,144 @@ export default function ApiIntegrations() {
                 );
               })}
             </div>
+
+            <Card
+              className="mt-4"
+              title="Developer REST API keys"
+              description="Scoped cf_live_* keys for external automation (Zapier, n8n, scripts). Only SHA-256 hashes are stored."
+            >
+              {createdKeyOnce && (
+                <div className="mb-4">
+                  <InlineNote tone="warning">
+                    <strong>Copy your new API key now (shown once):</strong>{" "}
+                    <code className="mono">{createdKeyOnce}</code>{" "}
+                    <Button size="sm" onClick={() => void navigator.clipboard?.writeText(createdKeyOnce)}>
+                      Copy
+                    </Button>
+                  </InlineNote>
+                </div>
+              )}
+              <div className="row gap-2 row--wrap mb-4">
+                <input
+                  className="input"
+                  style={{ minWidth: 220, flex: 1 }}
+                  placeholder="Key label (e.g. n8n automation)"
+                  value={newKeyName}
+                  maxLength={80}
+                  onChange={(e) => setNewKeyName(e.target.value)}
+                />
+                <label className="row gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={newKeyReadOnly}
+                    onChange={(e) => setNewKeyReadOnly(e.target.checked)}
+                  />
+                  <span>Read-only</span>
+                </label>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={!newKeyName.trim() || busy === "create-api-key"}
+                  loading={busy === "create-api-key"}
+                  onClick={handleCreateApiKey}
+                >
+                  Create API key
+                </Button>
+              </div>
+              {apiKeys.length === 0 ? (
+                <p className="hint">No API keys created yet. Send keys via <code>x-api-key</code> or <code>Authorization: Bearer cf_live_…</code>.</p>
+              ) : (
+                <ul className="priority">
+                  {apiKeys.map((k) => (
+                    <li key={k.id} className="row row--between row--wrap gap-2">
+                      <span>
+                        <strong>{k.name}</strong> · <code className="mono">{k.key_prefix}…</code>{" "}
+                        <Badge tone={k.revoked_at ? "neutral" : "success"}>
+                          {k.revoked_at ? "revoked" : k.scopes.join(", ")}
+                        </Badge>{" "}
+                        <span className="hint">
+                          {k.last_used_at ? `last used ${new Date(k.last_used_at).toLocaleString()}` : "never used"}
+                        </span>
+                      </span>
+                      {!k.revoked_at && (
+                        <Button size="sm" variant="danger" loading={busy === k.id} onClick={() => handleRevokeApiKey(k)}>
+                          Revoke
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+
+            <Card
+              className="mt-4"
+              title="Outbound webhooks"
+              description="HMAC-SHA256 signed HTTPS callbacks on job.completed, job.failed, clip.rendered, and publish.completed."
+            >
+              {createdSecretOnce && (
+                <div className="mb-4">
+                  <InlineNote tone="warning">
+                    <strong>Webhook signing secret (shown once):</strong>{" "}
+                    <code className="mono">{createdSecretOnce}</code>{" "}
+                    <Button size="sm" onClick={() => void navigator.clipboard?.writeText(createdSecretOnce)}>
+                      Copy
+                    </Button>
+                  </InlineNote>
+                </div>
+              )}
+              <div className="row gap-2 row--wrap mb-4">
+                <input
+                  className="input"
+                  style={{ minWidth: 160 }}
+                  placeholder="Webhook name"
+                  value={newHookName}
+                  maxLength={80}
+                  onChange={(e) => setNewHookName(e.target.value)}
+                />
+                <input
+                  className="input"
+                  style={{ minWidth: 260, flex: 1 }}
+                  placeholder="https://your-service.example.com/webhooks/clipforge"
+                  value={newHookUrl}
+                  onChange={(e) => setNewHookUrl(e.target.value)}
+                />
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={!newHookName.trim() || !newHookUrl.trim() || busy === "create-webhook"}
+                  loading={busy === "create-webhook"}
+                  onClick={handleCreateWebhook}
+                >
+                  Add webhook
+                </Button>
+              </div>
+              {webhooks.length === 0 ? (
+                <p className="hint">No webhooks configured yet. Verify <code>x-clipforge-signature</code> (<code>t=unix,v1=hmac_sha256</code>).</p>
+              ) : (
+                <ul className="priority">
+                  {webhooks.map((h) => (
+                    <li key={h.id} className="row row--between row--wrap gap-2">
+                      <span>
+                        <strong>{h.name}</strong> · <code className="mono">{h.url}</code>{" "}
+                        <Badge tone={h.enabled ? (h.failure_count > 0 ? "warning" : "success") : "neutral"}>
+                          {h.enabled ? (h.last_status_code ? `HTTP ${h.last_status_code}` : "active") : "paused"}
+                        </Badge>
+                      </span>
+                      <div className="row gap-2">
+                        <Button size="sm" loading={busy === h.id} onClick={() => handleTestWebhook(h)}>Test ping</Button>
+                        <Button size="sm" variant="secondary" disabled={busy === h.id} onClick={() => handleToggleWebhook(h)}>
+                          {h.enabled ? "Pause" : "Resume"}
+                        </Button>
+                        <Button size="sm" variant="danger" disabled={busy === h.id} onClick={() => handleDeleteWebhook(h)}>
+                          Delete
+                        </Button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
 
             {!isOwner && (
               <Card title="Owner note" className="mt-4">

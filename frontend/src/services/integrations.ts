@@ -542,3 +542,59 @@ export const adminApi = {
   auditLogs: (limit = 50, action?: string) =>
     apiCall<AdminAuditRow[]>(`/admin/audit-logs?limit=${limit}${action ? `&action=${encodeURIComponent(action)}` : ""}`),
 };
+
+// ─────────────────────────── developer API keys & webhooks ───────────────────────────
+export type DeveloperApiKey = {
+  id: string;
+  name: string;
+  key_prefix: string;
+  scopes: ("read" | "write")[];
+  last_used_at: string | null;
+  expires_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+  api_key?: string; // returned ONCE at creation time
+};
+
+export type WebhookEventName =
+  | "job.completed"
+  | "job.failed"
+  | "clip.rendered"
+  | "publish.completed"
+  | "publish.failed";
+
+export type DeveloperWebhook = {
+  id: string;
+  name: string;
+  url: string;
+  events: WebhookEventName[];
+  secret_prefix: string;
+  enabled: boolean;
+  last_status_code: number | null;
+  last_delivered_at: string | null;
+  last_error: string | null;
+  failure_count: number;
+  created_at: string;
+  updated_at: string;
+  signing_secret?: string; // returned ONCE at creation time
+};
+
+export const developerApi = {
+  listApiKeys: () => apiCall<DeveloperApiKey[]>("/developer/api-keys"),
+  createApiKey: (input: { name: string; scopes: ("read" | "write")[]; expires_in_days?: number | null }) =>
+    apiCall<DeveloperApiKey>("/developer/api-keys", { method: "POST", body: JSON.stringify(input) }),
+  revokeApiKey: (id: string) =>
+    apiCall<DeveloperApiKey>(`/developer/api-keys/${id}`, { method: "DELETE" }),
+  listWebhooks: () => apiCall<DeveloperWebhook[]>("/developer/webhooks"),
+  createWebhook: (input: { name: string; url: string; events: WebhookEventName[] }) =>
+    apiCall<DeveloperWebhook>("/developer/webhooks", { method: "POST", body: JSON.stringify(input) }),
+  updateWebhook: (id: string, patch: Partial<{ name: string; url: string; events: WebhookEventName[]; enabled: boolean }>) =>
+    apiCall<DeveloperWebhook>(`/developer/webhooks/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  deleteWebhook: (id: string) =>
+    apiCall<unknown>(`/developer/webhooks/${id}`, { method: "DELETE" }),
+  testWebhook: (id: string) =>
+    apiCall<{ delivery_id: string; ok: boolean; status_code: number | null; duration_ms: number; error: string | null }>(
+      `/developer/webhooks/${id}/test`,
+      { method: "POST" },
+    ),
+};

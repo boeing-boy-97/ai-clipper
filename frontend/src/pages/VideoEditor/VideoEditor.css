@@ -143,5 +143,84 @@
 .editor__cue-time { color: var(--editor-accent); flex: 0 0 34px; font-variant-numeric: tabular-nums; }
 .editor__cue-text { color: #c9bfaf; }
 
+.editor__version {
+  font-size: 11px; font-weight: 600; color: var(--editor-accent);
+  background: rgba(214, 162, 74, 0.14); border: 1px solid rgba(214, 162, 74, 0.35);
+  border-radius: 999px; padding: 2px 8px;
+}
+.editor__hook-preview {
+  position: absolute; top: 6%; left: 10%; right: 10%;
+  background: rgba(18, 18, 18, 0.86); color: #fff;
+  font-weight: 700; font-size: 13px; line-height: 1.25;
+  text-align: center; padding: 6px 10px; border-radius: 6px;
+  pointer-events: none; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+.editor__range--multi { background: rgba(102, 187, 106, 0.32); border-color: #66bb6a; }
+.editor__playhead {
+  position: absolute; top: 0; bottom: 0; width: 2px;
+  background: #fff; pointer-events: none;
+}
+.editor__scrub-row {
+  display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); margin-top: 8px;
+}
+.editor__scrub-label {
+  display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--editor-text-muted);
+}
+.editor__render-progress {
+  position: relative; background: var(--editor-surface-2); border: 1px solid var(--editor-border);
+  border-radius: var(--r-sm); overflow: hidden; padding: 6px 10px; font-size: 11.5px;
+}
+.editor__render-progress-bar {
+  position: absolute; left: 0; top: 0; bottom: 0; background: rgba(214, 162, 74, 0.28);
+  transition: width 0.3s ease;
+}
+.editor__render-progress span { position: relative; z-index: 1; }
+.editor__transcript-card {
+  background: var(--editor-surface); border: 1px solid var(--editor-border);
+  border-radius: var(--r-md); padding: var(--s-3); display: flex; flex-direction: column; gap: var(--s-2);
+}
+.editor__transcript-head {
+  display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); flex-wrap: wrap;
+}
+.editor__mode-pills { display: flex; gap: 4px; flex-wrap: wrap; }
+.editor__pill {
+  background: var(--editor-surface-2); border: 1px solid var(--editor-border);
+  color: var(--editor-text-muted); border-radius: 999px; font-size: 11px; padding: 3px 10px; cursor: pointer;
+}
+.editor__pill.is-active {
+  background: rgba(214, 162, 74, 0.22); border-color: var(--editor-accent); color: var(--editor-text); font-weight: 600;
+}
+.editor__cues--interactive { max-height: 190px; }
+.editor__cues--interactive li.is-outside { opacity: 0.48; }
+.editor__cue-time-btn {
+  background: none; border: none; padding: 0; color: var(--editor-accent);
+  font-size: 11px; font-variant-numeric: tabular-nums; flex: 0 0 38px; text-align: left; cursor: pointer;
+}
+.editor__word {
+  background: transparent; border: none; padding: 1px 2px; margin-right: 2px; border-radius: 3px;
+  color: #a9a399; font: inherit; cursor: pointer;
+}
+.editor__word.is-inside { color: #f2ece1; }
+.editor__word:hover { background: rgba(214, 162, 74, 0.25); color: #fff; }
+.editor__seg-btn {
+  background: transparent; border: none; padding: 0; text-align: left;
+  color: inherit; font: inherit; cursor: pointer;
+}
+.editor__seg-btn:hover { color: #fff; }
+.editor__segments { display: flex; flex-direction: column; gap: 6px; }
+.editor__link-btn {
+  background: none; border: none; color: var(--editor-accent); font-size: 11.5px; cursor: pointer; padding: 2px 4px;
+}
+.editor__link-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.editor__segment-list { display: flex; flex-direction: column; gap: 6px; }
+.editor__segment-row { display: flex; align-items: center; gap: 6px; }
+.editor__seg-badge { font-size: 11px; color: var(--editor-accent); width: 22px; }
+.editor__seg-input { width: 78px; padding: 4px 6px; font-size: 12px; }
+.editor__seg-del {
+  background: var(--editor-surface-2); border: 1px solid var(--editor-border); color: #ff9b9b;
+  border-radius: 4px; width: 24px; height: 24px; cursor: pointer;
+}
+.editor__textarea { width: 100%; resize: vertical; font-family: inherit; font-size: 12px; line-height: 1.45; }
+
 .editor .inline-error { background: rgba(180, 35, 24, 0.16); border-color: rgba(255, 155, 155, 0.35); color: #ffb3b3; }
 .editor .inline-note { background: rgba(113, 133, 106, 0.14); border-color: rgba(113, 133, 106, 0.40); color: #c9d3bf; }
