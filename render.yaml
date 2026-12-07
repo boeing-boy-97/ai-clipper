@@ -79,6 +79,9 @@ services:
         value: "30"
 
       # ── OAuth apps (can also be configured in-app via Owner Panel /owner) ──
+      # Primary YouTube OAuth env vars (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are also
+      # accepted as fallback aliases). Redirect URI defaults to
+      # `${API_PUBLIC_URL}/api/v1/social/youtube/callback` when unset.
       - key: YOUTUBE_CLIENT_ID
         sync: false
       - key: YOUTUBE_CLIENT_SECRET
@@ -166,14 +169,15 @@ services:
         value: "false"
 
       # ── AI transcription & moment detection ───────────────────────────────
-      # Set GROQ_API_KEY or OPENAI_API_KEY here (or save in /integrations with matching
-      # CREDENTIAL_ENCRYPTION_KEY). GEMINI_API_KEY enables AI moment scoring; when unset,
-      # the worker falls back to the built-in heuristic scorer.
+      # Set OPENAI_API_KEY or GROQ_API_KEY here (or save in /integrations with matching
+      # CREDENTIAL_ENCRYPTION_KEY). Worker uses OpenAI whisper-1 when TRANSCRIBE_PROVIDER=openai
+      # (and falls back automatically to whichever key is set). GEMINI_API_KEY enables AI moment
+      # detection and title/description generation (falls back to heuristic scorer if unset).
       - key: TRANSCRIBE_PROVIDER
-        value: groq
-      - key: GROQ_API_KEY
-        sync: false
+        value: openai
       - key: OPENAI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
         sync: false
       - key: ANALYZE_PROVIDER
         value: gemini

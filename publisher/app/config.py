@@ -30,8 +30,8 @@ class Config:
     r2_bucket: str = os.getenv("R2_BUCKET_NAME", "ai-clipper-media")
     r2_endpoint: str = os.getenv("R2_ENDPOINT", "")
     temp_dir: Path = Path(os.getenv("TEMP_STORAGE_PATH", str(Path(tempfile.gettempdir()) / "ai-clipper-publisher")))
-    youtube_client_id: str = os.getenv("YOUTUBE_CLIENT_ID", "")
-    youtube_client_secret: str = os.getenv("YOUTUBE_CLIENT_SECRET", "")
+    youtube_client_id: str = os.getenv("YOUTUBE_CLIENT_ID") or os.getenv("GOOGLE_CLIENT_ID", "")
+    youtube_client_secret: str = os.getenv("YOUTUBE_CLIENT_SECRET") or os.getenv("GOOGLE_CLIENT_SECRET", "")
     meta_app_id: str = os.getenv("META_APP_ID", "")
     meta_app_secret: str = os.getenv("META_APP_SECRET", "")
 

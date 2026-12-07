@@ -166,18 +166,37 @@ class Repository:
         drive_enabled: bool,
         redis_connected: bool,
         started_at: str,
+        processing_status: str = "idle",
+        current_job_id: str | None = None,
+        queue_connected: bool = True,
+        ffmpeg_available: bool = True,
+        storage_ready: bool = True,
+        jobs_completed: int = 0,
+        jobs_failed: int = 0,
+        last_error: str | None = None,
     ) -> bool:
         if time.monotonic() < self._heartbeat_table_missing_until:
             return False
+        from app.logging_config import redact_secrets
+
+        safe_error = redact_secrets(last_error)[:400] if last_error else None
         payload = {
             "worker_id": worker_id,
             "status": status,
+            "processing_status": processing_status,
+            "current_job_id": current_job_id,
             "queue_channel": queue_channel,
+            "queue_connected": bool(queue_connected),
+            "ffmpeg_available": bool(ffmpeg_available),
+            "storage_ready": bool(storage_ready),
             "concurrency": concurrency,
             "active_jobs": active_jobs,
+            "jobs_completed": max(0, int(jobs_completed)),
+            "jobs_failed": max(0, int(jobs_failed)),
             "youtube_enabled": youtube_enabled,
             "drive_enabled": drive_enabled,
             "redis_connected": redis_connected,
+            "last_error": safe_error,
             "started_at": started_at,
             "last_heartbeat_at": _iso_now(),
         }

@@ -42,7 +42,12 @@ class _JobHeartbeatThread(threading.Thread):
                 log.warning("job heartbeat transient error job_id=%s: %s", self.job_id, exc)
 
 
-def handle_job(job: dict) -> None:
+def handle_job(job: dict) -> tuple[bool, str | None]:
+    """Execute one claimed job with a background lease heartbeat.
+
+    Returns `(succeeded, safe_error_or_none)` so the consumer loop updates
+    heartbeat counters (`jobs_completed`, `jobs_failed`, `last_error`) accurately.
+    """
     job_id = job["id"]
     worker_id = job.get("locked_by") or CONFIG.worker_id
     started = time.monotonic()
@@ -59,14 +64,24 @@ def handle_job(job: dict) -> None:
     hb = _JobHeartbeatThread(job_id, worker_id, CONFIG.heartbeat_interval_seconds)
     hb.start()
     try:
-        run_job(job)
+        outcome = run_job(job) or {}
         elapsed = time.monotonic() - started
+        if isinstance(outcome, dict) and outcome.get("error"):
+            err_msg = str(outcome["error"])[:400]
+            log.warning(
+                "job ended with error job_id=%s kind=%s elapsed=%.1fs",
+                job_id,
+                job.get("kind", "process"),
+                elapsed,
+            )
+            return False, err_msg
         log.info(
             "job finished job_id=%s kind=%s elapsed=%.1fs",
             job_id,
             job.get("kind", "process"),
             elapsed,
         )
+        return True, None
     except Exception as exc:  # noqa: BLE001 — last-resort crash net
         elapsed = time.monotonic() - started
         log.exception("job failed unexpectedly job_id=%s elapsed=%.1fs", job_id, elapsed)
@@ -76,6 +91,7 @@ def handle_job(job: dict) -> None:
                 repository.update_project(job["project_id"], {"status": "failed"})
         except Exception:  # noqa: BLE001
             log.exception("failed to record failure state for job %s", job_id)
+        return False, f"{type(exc).__name__}: {exc}"[:400]
     finally:
         hb.stop()
         hb.join(timeout=2.0)

@@ -1,5 +1,6 @@
 import { env, supabaseConfigDiagnostics } from "../config/env.js";
 import { classifySupabaseError, isSupabaseConfigured, supabaseAdmin } from "../config/supabase.js";
+import { getWorkerFleetSummary } from "./workerHealthService.js";
 
 /**
  * Readiness probe for required production dependencies.
@@ -120,16 +121,16 @@ export async function checkSupabase(): Promise<ReadinessCheck> {
 }
 
 export type WorkerQueueSnapshot = {
+  status: "online" | "degraded" | "offline";
   queue_channel: string;
   redis_configured: boolean;
   queued_jobs: number;
   oldest_queued_seconds: number | null;
   active_workers: number | null;
+  degraded_workers: number;
   last_heartbeat_at: string | null;
   warning?: string;
 };
-
-const WORKER_HEARTBEAT_TTL_MS = 120_000;
 
 /**
  * Advisory queue & background-worker snapshot for `/api/ready`.
@@ -138,17 +139,19 @@ const WORKER_HEARTBEAT_TTL_MS = 120_000;
  */
 export async function checkWorkerQueue(): Promise<WorkerQueueSnapshot> {
   const base: WorkerQueueSnapshot = {
+    status: "offline",
     queue_channel: env.queueChannel,
     redis_configured: Boolean(env.redisUrl),
     queued_jobs: 0,
     oldest_queued_seconds: null,
     active_workers: null,
+    degraded_workers: 0,
     last_heartbeat_at: null,
   };
   if (!isSupabaseConfigured) return base;
 
-  try {
-    const queuedRes = await withTimeout(
+  const [queuedResult, fleet] = await Promise.all([
+    withTimeout(
       supabaseAdmin
         .from("ac_jobs")
         .select("created_at")
@@ -157,40 +160,28 @@ export async function checkWorkerQueue(): Promise<WorkerQueueSnapshot> {
         .limit(50),
       READINESS_TIMEOUT_MS,
       "queue snapshot",
-    );
-    if (!queuedRes.error && Array.isArray(queuedRes.data)) {
-      base.queued_jobs = queuedRes.data.length;
-      if (queuedRes.data[0]?.created_at) {
-        const ageMs = Date.now() - new Date(queuedRes.data[0].created_at).getTime();
-        base.oldest_queued_seconds = Math.max(0, Math.floor(ageMs / 1000));
-      }
+    ).catch(() => null),
+    getWorkerFleetSummary(READINESS_TIMEOUT_MS),
+  ]);
+
+  if (queuedResult && !queuedResult.error && Array.isArray(queuedResult.data)) {
+    base.queued_jobs = queuedResult.data.length;
+    if (queuedResult.data[0]?.created_at) {
+      const ageMs = Date.now() - new Date(queuedResult.data[0].created_at).getTime();
+      base.oldest_queued_seconds = Math.max(0, Math.floor(ageMs / 1000));
     }
-  } catch {
-    // Advisory telemetry only; never fail API readiness.
   }
 
-  try {
-    const cutoffIso = new Date(Date.now() - WORKER_HEARTBEAT_TTL_MS).toISOString();
-    const hbRes = await withTimeout(
-      supabaseAdmin
-        .from("ac_worker_heartbeats")
-        .select("worker_id,status,last_heartbeat_at")
-        .order("last_heartbeat_at", { ascending: false })
-        .limit(20),
-      READINESS_TIMEOUT_MS,
-      "worker heartbeat snapshot",
-    );
-    if (!hbRes.error && Array.isArray(hbRes.data)) {
-      base.last_heartbeat_at = hbRes.data[0]?.last_heartbeat_at ?? null;
-      base.active_workers = hbRes.data.filter(
-        (r) => r.status !== "offline" && typeof r.last_heartbeat_at === "string" && r.last_heartbeat_at >= cutoffIso,
-      ).length;
-    }
-  } catch {
-    // Table may not exist until migration 012 is applied.
-  }
+  base.status = fleet.status;
+  base.active_workers = fleet.active_workers;
+  base.degraded_workers = fleet.degraded_workers;
+  base.last_heartbeat_at = fleet.last_heartbeat_at;
 
-  if (base.active_workers === 0) {
+  if (fleet.status === "degraded") {
+    base.warning = fleet.last_error
+      ? `Background worker degraded: ${fleet.last_error}`
+      : "Background worker heartbeat reports degraded dependencies (check FFmpeg, DB, and storage).";
+  } else if (base.active_workers === 0) {
     base.warning = "No active background worker heartbeat in the last 120s — deploy or restart ai-clipper-worker.";
   } else if (base.queued_jobs > 0 && (base.oldest_queued_seconds ?? 0) >= 60 && base.active_workers === null) {
     base.warning = "Jobs have been queued for over 60s with no worker heartbeat table — verify ai-clipper-worker is running.";
@@ -213,11 +204,13 @@ export async function evaluateReadiness(): Promise<{
   const worker = db.ok
     ? await checkWorkerQueue()
     : {
+        status: "offline" as const,
         queue_channel: env.queueChannel,
         redis_configured: Boolean(env.redisUrl),
         queued_jobs: 0,
         oldest_queued_seconds: null,
         active_workers: null,
+        degraded_workers: 0,
         last_heartbeat_at: null,
       };
   const checks: Record<string, { ok: boolean; error?: string }> = {

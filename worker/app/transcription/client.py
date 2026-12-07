@@ -5,7 +5,7 @@ import logging
 from pathlib import Path
 
 import httpx
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from app.config import CONFIG
 
@@ -83,7 +83,7 @@ class TranscriptionClient:
     @retry(
         stop=stop_after_attempt(4),
         wait=wait_exponential(multiplier=2, min=2, max=30),
-        retry=retry_if_exception_type(TranscriptionError),
+        retry=retry_if_exception(lambda exc: isinstance(exc, TranscriptionError) and exc.retryable),
         reraise=True,
     )
     def transcribe(self, audio: Path, language: str | None = None) -> dict:

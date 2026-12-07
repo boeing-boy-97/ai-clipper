@@ -82,10 +82,11 @@ def fallback_metadata(clip: dict) -> dict:
 
 
 def generate_metadata(*, clip: dict, platforms: list[str], language: str = "en",
-                      content_type: str = "podcast") -> dict:
+                      content_type: str = "podcast", api_key: str | None = None,
+                      model: str | None = None) -> dict:
     """Return metadata for every requested platform, clamped to each platform's limits."""
     wanted = [p for p in platforms if p in LIMITS] or ["youtube", "instagram"]
-    if not CONFIG_AI_AVAILABLE():
+    if not api_key and not CONFIG_AI_AVAILABLE():
         return fallback_metadata(clip)
 
     prompt = metadata_prompt(
@@ -96,7 +97,12 @@ def generate_metadata(*, clip: dict, platforms: list[str], language: str = "en",
         content_type=content_type,
     )
     try:
-        payload = gemini_client.generate_json(prompt, schema_hint="metadata", temperature=0.6)
+        kwargs: dict = {"schema_hint": "metadata", "temperature": 0.6}
+        if api_key:
+            kwargs["api_key"] = api_key
+        if model:
+            kwargs["model"] = model
+        payload = gemini_client.generate_json(prompt, **kwargs)
     except gemini_client.AIError as exc:
         log.warning("metadata generation failed for clip %s: %s", clip.get("id"), exc)
         return fallback_metadata(clip)

@@ -37,6 +37,7 @@ def main() -> int:
 
     from app.database.repository import repository
     from app.queue.consumer import run_forever
+    from app.storage.r2_client import storage
 
     log.info(
         "worker starting id=%s env=%s supabase_ref=%s key_format=%s key_role=%s "
@@ -73,6 +74,16 @@ def main() -> int:
             "supabase startup check transient failure (%s) — entering poll loop with backoff",
             err,
         )
+
+    st_ok, st_err = storage.probe()
+    if st_ok:
+        log.info(
+            "storage bucket verified driver=%s bucket=%s",
+            CONFIG.storage_driver,
+            CONFIG.supabase_bucket if CONFIG.storage_driver == "supabase" else CONFIG.r2_bucket,
+        )
+    else:
+        log.warning("storage startup check degraded (%s) — worker heartbeat will report degraded until reachable", st_err)
 
     run_forever()
     return 0

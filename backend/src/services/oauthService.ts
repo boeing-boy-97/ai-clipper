@@ -131,15 +131,33 @@ export async function saveTokens(
   if (error) throw serverError(error.message);
 }
 
-/** Returns a usable access token, refreshing transparently when expired. */
-export async function getAccessToken(socialAccountId: string): Promise<string> {
+/** Best-effort token revocation on Google OAuth endpoint during disconnect. Never throws. */
+export async function revokeGoogleToken(token: string): Promise<void> {
+  if (!token) return;
+  try {
+    const body = new URLSearchParams({ token });
+    await fetch("https://oauth2.googleapis.com/revoke", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+    });
+  } catch {
+    // Disconnecting locally must still succeed even if Google's revoke endpoint is unreachable.
+  }
+}
+
+/** Returns a usable access token, refreshing transparently when expired (or when forceRefresh is true). */
+export async function getAccessToken(
+  socialAccountId: string,
+  options: { forceRefresh?: boolean } = {},
+): Promise<string> {
   const { data: row, error } = await supabaseAdmin
     .from("ac_oauth_tokens").select("*").eq("social_account_id", socialAccountId).maybeSingle();
   if (error) throw serverError(error.message);
   if (!row) throw badRequest("This account has no stored tokens — reconnect it");
 
   const expiresAt = row.access_token_expires_at ? new Date(row.access_token_expires_at).getTime() : 0;
-  const stillValid = expiresAt === 0 || expiresAt - Date.now() > 60_000;
+  const stillValid = !options.forceRefresh && (expiresAt === 0 || expiresAt - Date.now() > 60_000);
   if (stillValid) return decryptSecret(row.encrypted_access_token);
 
   if (!row.encrypted_refresh_token) {
@@ -156,9 +174,19 @@ export async function getAccessToken(socialAccountId: string): Promise<string> {
   const refreshToken = decryptSecret(row.encrypted_refresh_token);
   // google_drive and youtube both refresh through the Google token endpoint.
   if (platform === "youtube" || platform === "google_drive") {
-    const fresh = await refreshGoogleToken(refreshToken, cfg);
-    await saveTokens(socialAccountId, { access_token: fresh.access_token, expires_in: fresh.expires_in });
-    return fresh.access_token;
+    try {
+      const fresh = await refreshGoogleToken(refreshToken, cfg);
+      await saveTokens(socialAccountId, { access_token: fresh.access_token, expires_in: fresh.expires_in });
+      await supabaseAdmin
+        .from("ac_social_accounts")
+        .update({ status: "connected", last_verified_at: new Date().toISOString(), last_error: null })
+        .eq("id", socialAccountId);
+      return fresh.access_token;
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : "Google token refresh failed";
+      await markNeedsReconnect(socialAccountId, reason);
+      throw badRequest(`${platform === "youtube" ? "YouTube" : "Google Drive"} authorization expired — please reconnect`);
+    }
   }
   // Instagram long-lived token refresh
   const res = await fetch(

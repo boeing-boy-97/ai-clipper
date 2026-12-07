@@ -6,6 +6,7 @@ import logging
 import time
 from pathlib import Path
 
+from app.ai.metadata_generator import generate_metadata
 from app.ai.moment_detector import detect_moments
 from app.config import CONFIG
 from app.database.credentials import resolve_user_ai_config
@@ -332,12 +333,35 @@ def run_process_job(job: dict) -> dict:
             srt_key = None
             if item["srt"].exists() and item["srt"].stat().st_size > 0:
                 srt_key = storage.upload(item["srt"], f"{base}/captions/{name}.srt", "application/x-subrip")
-            repository.update("ac_clips", {"id": f"eq.{item['clip_id']}"}, {
+            clip_update: dict = {
                 "object_key": video_key, "thumbnail_key": thumb_key, "srt_key": srt_key,
                 "size_bytes": item["meta"]["size_bytes"], "status": "completed",
                 "width": item["meta"]["width"], "height": item["meta"]["height"],
                 "duration_seconds": item["meta"]["duration_seconds"], "error_message": None,
-            })
+            }
+            if settings.get("generate_metadata", True):
+                try:
+                    cand = item["candidate"]
+                    meta_copy = generate_metadata(
+                        clip={
+                            "id": item["clip_id"],
+                            "title": (cand.get("title") or cand.get("hook") or f"Clip {i + 1}")[:160],
+                            "caption_text": (cand.get("transcript_excerpt") or "")[:4000],
+                        },
+                        platforms=["youtube", "instagram"],
+                        language=transcript.get("language") or "en",
+                        content_type=settings.get("content_type") or "podcast",
+                        api_key=ai_cfg["gemini_key"] or None,
+                        model=ai_cfg["analysis_model"],
+                    )
+                    clip_update["metadata"] = meta_copy
+                    clip_update["metadata_generated_at"] = "now()"
+                    yt_title = (meta_copy.get("youtube") or {}).get("title")
+                    if meta_copy.get("source") == "ai" and isinstance(yt_title, str) and yt_title.strip():
+                        clip_update["title"] = yt_title.strip()[:160]
+                except Exception as exc:  # noqa: BLE001 — metadata failure must never fail clip upload
+                    log.warning("clip metadata generation skipped for %s: %s", item["clip_id"], exc)
+            repository.update("ac_clips", {"id": f"eq.{item['clip_id']}"}, clip_update)
             counters["clips"] += 1
 
         mark("CLIPS_UPLOADED")

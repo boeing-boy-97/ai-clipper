@@ -10,6 +10,7 @@ import { supabaseAdmin } from "../config/supabase.js";
 import { audit } from "../utils/audit.js";
 import { badRequest, forbidden, notFound, serverError } from "../utils/errors.js";
 import { getOauthAppConfig } from "../services/oauthService.js";
+import { getWorkerFleetSummary } from "../services/workerHealthService.js";
 import { encryptSecret } from "../security/crypto.js";
 
 export const integrationRoutes = Router();
@@ -55,7 +56,7 @@ integrationRoutes.get("/providers", async (req, res, next) => {
 integrationRoutes.get("/status", async (req, res, next) => {
   try {
     const userId = req.user!.id;
-    const [{ data: profile }, { data: validCreds }, ytCfg, igCfg, driveCfg, { data: lastBeat }, { data: connectedAccounts }] =
+    const [{ data: profile }, { data: validCreds }, ytCfg, igCfg, driveCfg, fleet, { data: connectedAccounts }] =
       await Promise.all([
         supabaseAdmin.from("ac_profiles").select("role, byok_allowed").eq("id", userId).maybeSingle(),
         supabaseAdmin
@@ -66,13 +67,7 @@ integrationRoutes.get("/status", async (req, res, next) => {
         getOauthAppConfig("youtube").catch(() => null),
         getOauthAppConfig("instagram").catch(() => null),
         getOauthAppConfig("google_drive").catch(() => null),
-        supabaseAdmin
-          .from("ac_jobs")
-          .select("heartbeat_at, locked_by")
-          .not("heartbeat_at", "is", null)
-          .order("heartbeat_at", { ascending: false })
-          .limit(1)
-          .maybeSingle(),
+        getWorkerFleetSummary(),
         supabaseAdmin
           .from("ac_social_accounts")
           .select("platform, status, publishing_enabled")
@@ -86,7 +81,6 @@ integrationRoutes.get("/status", async (req, res, next) => {
     const hasAi = (p: string, envName: string) =>
       usable.some((c) => c.provider === p) || Boolean(process.env[envName]?.trim());
 
-    const lastHeartbeatAt = (lastBeat?.heartbeat_at as string | null) ?? null;
     const connected = connectedAccounts ?? [];
 
     res.json({
@@ -109,6 +103,11 @@ integrationRoutes.get("/status", async (req, res, next) => {
           instagram: Boolean(igCfg?.clientId && igCfg?.clientSecret),
           google_drive: Boolean(driveCfg?.clientId && driveCfg?.clientSecret),
         },
+        oauth_callback_urls: {
+          youtube: `${env.apiPublicUrl}/api/v1/social/youtube/callback`,
+          google_drive: `${env.apiPublicUrl}/api/v1/social/google-drive/callback`,
+          instagram: `${env.apiPublicUrl}/api/v1/social/instagram/callback`,
+        },
         connected_accounts: {
           youtube: connected.filter((a) => a.platform === "youtube" && a.publishing_enabled).length,
           instagram: connected.filter((a) => a.platform === "instagram" && a.publishing_enabled).length,
@@ -121,8 +120,17 @@ integrationRoutes.get("/status", async (req, res, next) => {
           anthropic: hasAi("anthropic", "ANTHROPIC_API_KEY"),
         },
         worker: {
-          seen: Boolean(lastHeartbeatAt),
-          last_heartbeat_at: lastHeartbeatAt,
+          seen: fleet.seen,
+          online: fleet.online,
+          status: fleet.status,
+          active_workers: fleet.active_workers ?? 0,
+          degraded_workers: fleet.degraded_workers,
+          ffmpeg_available: fleet.ffmpeg_available,
+          queue_connected: fleet.queue_connected,
+          storage_ready: fleet.storage_ready,
+          current_job_id: fleet.current_job_id,
+          last_error: fleet.last_error,
+          last_heartbeat_at: fleet.last_heartbeat_at,
         },
       },
     });

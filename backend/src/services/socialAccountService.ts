@@ -1,5 +1,7 @@
 import { supabaseAdmin } from "../config/supabase.js";
-import { forbidden, notFound, serverError } from "../utils/errors.js";
+import { decryptSecret } from "../security/crypto.js";
+import { notFound, serverError } from "../utils/errors.js";
+import { revokeGoogleToken } from "./oauthService.js";
 
 export async function listSocialAccounts(userId: string) {
   const { data, error } = await supabaseAdmin
@@ -8,7 +10,30 @@ export async function listSocialAccounts(userId: string) {
     .eq("user_id", userId)
     .order("created_at");
   if (error) throw serverError(error.message);
-  return data ?? [];
+  const rows = data ?? [];
+  if (!rows.length) return [];
+
+  // Attach strictly non-secret token expiry metadata (never return ciphertext or tokens).
+  const ids = rows.map((r) => r.id);
+  const { data: tokenMeta } = await supabaseAdmin
+    .from("ac_oauth_tokens")
+    .select("social_account_id, access_token_expires_at, encrypted_refresh_token")
+    .in("social_account_id", ids);
+  const metaMap = new Map(
+    (tokenMeta ?? []).map((t) => [
+      t.social_account_id as string,
+      {
+        token_expires_at: (t.access_token_expires_at as string | null) ?? null,
+        has_refresh_token: Boolean(t.encrypted_refresh_token),
+      },
+    ]),
+  );
+
+  return rows.map((r) => ({
+    ...r,
+    token_expires_at: metaMap.get(r.id)?.token_expires_at ?? null,
+    has_refresh_token: metaMap.get(r.id)?.has_refresh_token ?? false,
+  }));
 }
 
 export async function assertAccountOwner(accountId: string, userId: string) {
@@ -60,7 +85,25 @@ export async function getOwnedAccount(accountId: string, userId: string) {
 }
 
 export async function disconnectAccount(accountId: string, userId: string) {
-  await assertAccountOwner(accountId, userId);
+  const account = await assertAccountOwner(accountId, userId);
+
+  // Best-effort OAuth revocation at Google so disconnecting also invalidates the grant remotely.
+  if (account.platform === "youtube" || account.platform === "google_drive") {
+    try {
+      const { data: tok } = await supabaseAdmin
+        .from("ac_oauth_tokens")
+        .select("encrypted_refresh_token, encrypted_access_token")
+        .eq("social_account_id", accountId)
+        .maybeSingle();
+      const rawCipher = tok?.encrypted_refresh_token || tok?.encrypted_access_token;
+      if (rawCipher) {
+        await revokeGoogleToken(decryptSecret(rawCipher));
+      }
+    } catch {
+      // Never block user-requested disconnect on remote revocation errors.
+    }
+  }
+
   // cancel anything pending for this account so nothing publishes silently later
   await supabaseAdmin.from("ac_publishing_jobs")
     .update({ status: "cancelled", last_error_message: "Account disconnected" })
@@ -75,13 +118,26 @@ export async function verifyAccount(accountId: string, userId: string, getToken:
   try {
     const token = await getToken(accountId);
     let name = account.display_name;
+    let username = account.username;
+    let avatarUrl = account.avatar_url;
     if (account.platform === "youtube") {
       const res = await fetch("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true", {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) throw new Error(`YouTube responded ${res.status}`);
-      const json = (await res.json()) as { items?: { snippet?: { title?: string } }[] };
-      name = json.items?.[0]?.snippet?.title ?? name;
+      const json = (await res.json()) as {
+        items?: {
+          snippet?: {
+            title?: string;
+            customUrl?: string;
+            thumbnails?: { medium?: { url?: string }; default?: { url?: string } };
+          };
+        }[];
+      };
+      const snippet = json.items?.[0]?.snippet;
+      name = snippet?.title ?? name;
+      username = snippet?.customUrl ?? username;
+      avatarUrl = snippet?.thumbnails?.medium?.url ?? snippet?.thumbnails?.default?.url ?? avatarUrl;
     } else if (account.platform === "google_drive") {
       const res = await fetch("https://www.googleapis.com/drive/v3/about?fields=user", {
         headers: { Authorization: `Bearer ${token}` },
@@ -96,7 +152,14 @@ export async function verifyAccount(accountId: string, userId: string, getToken:
       if (!res.ok) throw new Error(`Instagram responded ${res.status}`);
     }
     await supabaseAdmin.from("ac_social_accounts")
-      .update({ status: "connected", last_verified_at: new Date().toISOString(), last_error: null, display_name: name })
+      .update({
+        status: "connected",
+        last_verified_at: new Date().toISOString(),
+        last_error: null,
+        display_name: name,
+        username,
+        avatar_url: avatarUrl,
+      })
       .eq("id", accountId);
     return { ok: true, display_name: name };
   } catch (e) {

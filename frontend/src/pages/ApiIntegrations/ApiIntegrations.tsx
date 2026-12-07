@@ -180,11 +180,26 @@ export default function ApiIntegrations() {
                     <span className="priority__n">7</span>
                     <span>
                       <strong>FFmpeg Media Worker:</strong>{" "}
-                      <Badge tone={status.worker.seen ? "success" : "warning"}>
-                        {status.worker.seen
-                          ? `last heartbeat ${new Date(status.worker.last_heartbeat_at!).toLocaleString()}`
-                          : "no heartbeat yet — deploy worker/ container"}
-                      </Badge>
+                      <Badge
+                        tone={
+                          status.worker.status === "online" || (status.worker.online === true)
+                            ? "success"
+                            : status.worker.status === "degraded"
+                              ? "warning"
+                              : status.worker.seen
+                                ? "danger"
+                                : "warning"
+                        }
+                      >
+                        {status.worker.status === "online"
+                          ? `online (${status.worker.active_workers ?? 1}) · heartbeat ${new Date(status.worker.last_heartbeat_at!).toLocaleString()}`
+                          : status.worker.status === "degraded"
+                            ? `degraded${status.worker.last_error ? ` — ${status.worker.last_error}` : " — check FFmpeg/DB/storage"}`
+                            : status.worker.seen
+                              ? `offline · last heartbeat ${new Date(status.worker.last_heartbeat_at!).toLocaleString()}`
+                              : "no heartbeat yet — deploy ai-clipper-worker"}
+                      </Badge>{" "}
+                      {isOwner && <Link to="/owner">Monitor →</Link>}
                     </span>
                   </li>
                 </ol>
