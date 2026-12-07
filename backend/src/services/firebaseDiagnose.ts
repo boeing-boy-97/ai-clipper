@@ -123,7 +123,16 @@ function classifySignInError(message: string | undefined, status: number): {
   }
   if (msg.includes("OPERATION_NOT_ALLOWED"))
     return { apiKeyValid: true, emailPasswordEnabled: false, reason: "operationNotAllowed" };
-  if (msg.includes("USER_NOT_FOUND") || msg.includes("EMAIL_NOT_FOUND") || msg.includes("INVALID_PASSWORD"))
+  // Newer Identity Toolkit returns INVALID_LOGIN_CREDENTIALS for a credential
+  // mismatch (replacing USER_NOT_FOUND / INVALID_PASSWORD). Crucially, the sign-in
+  // endpoint processed the request, which only happens when Email/Password IS
+  // enabled - so it confirms the provider is on and the key is valid.
+  if (
+    msg.includes("USER_NOT_FOUND") ||
+    msg.includes("EMAIL_NOT_FOUND") ||
+    msg.includes("INVALID_PASSWORD") ||
+    msg.includes("INVALID_LOGIN_CREDENTIALS")
+  )
     return { apiKeyValid: true, emailPasswordEnabled: true, reason: "providerEnabled" };
   return { apiKeyValid: true, emailPasswordEnabled: null, reason: msg || "unknown" };
 }
@@ -253,7 +262,7 @@ function synthesize(
     return {
       reason: "providerEnabled",
       diagnosis:
-        `The Firebase web API key is valid and Email/Password sign-in IS enabled for project ${projectId} (probe returned ${probeReason}). The auth/internal-error is therefore not from a disabled provider or a bad key. If you were signing in with Google, check that the OAuth client ID in VITE_FIREBASE_OAUTH_CLIENT_ID matches this project, and that ai-clipper-lime.vercel.app is an authorized domain. If you were using email/password, the error may be transient — retry; if it persists, enable and inspect the Google provider too.`,
+        `Confirmed: the Firebase web API key is VALID and Email/Password sign-in IS enabled for project ${projectId} (the probe reached the sign-in endpoint and returned ${probeReason}). So auth/internal-error is NOT caused by a disabled provider or an invalid/expired key. The most likely remaining cause is the Google sign-in (OAuth) client: check that VITE_FIREBASE_OAUTH_CLIENT_ID matches this project, that the OAuth client's authorized JavaScript origins include ai-clipper-lime.vercel.app, and that ai-clipper-lime.vercel.app is listed under Firebase Console > Authentication > Settings > Authorized domains. If you were using email/password, retry first - a transient Firebase backend error can also surface as auth/internal-error.`,
     };
 
   // Key looks valid but we couldn't confirm provider state from the probe.
