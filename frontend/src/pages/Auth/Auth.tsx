@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Button } from "../../components/forms/Button";
 import { Field } from "../../components/forms/Field";
-import { InlineError } from "../../components/feedback/States";
+import { InlineError, InlineNote } from "../../components/feedback/States";
 import { SkipLink } from "../../components/feedback/SkipLink";
 import { Logo } from "../../components/brand/Logo";
 import { diagnoseInternalError } from "../../services/authErrors";
+import { getFirebaseHealth } from "../../services/auth";
 import "./Auth.css";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -54,6 +55,25 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [verifyNotice, setVerifyNotice] = useState(false);
+  // Pre-flight Firebase health: probe the project once on mount so an
+  // invalid/expired API key is surfaced immediately, instead of only after a
+  // failed sign-in attempt. This is the same server-side probe used to enrich
+  // auth/internal-error, so it reports the real cause.
+  const [healthMsg, setHealthMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void getFirebaseHealth()
+      .then((diag) => {
+        if (!alive) return;
+        if (diag && diag.apiKeyValid === false) {
+          setHealthMsg(diag.diagnosis || "The app's Firebase configuration is invalid. Check the Firebase settings in Vercel.");
+        }
+      })
+      .catch(() => { /* probe unavailable — nothing to show */ });
+    return () => { alive = false; };
+  }, []);
 
   const isSignup = mode === "signup";
   const emailErr = touched.email && !EMAIL.test(email) ? "Enter a valid email address." : null;
@@ -73,6 +93,7 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
       // is actually submitted.
       const { signIn, signUp } = await import("../../services/auth");
       const res = isSignup ? await signUp(email, password, name) : await signIn(email, password);
+      if (isSignup) setVerifyNotice(true);
       onAuth?.(res.user.email ?? email);
       nav("/overview");
     } catch (e) {
@@ -119,6 +140,18 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
           <p className="auth__sub">
             {isSignup ? "Start with the free plan — no card required." : "Welcome back. Your projects and queue are waiting."}
           </p>
+
+          {healthMsg && (
+            <InlineNote tone="warning">
+              <strong>Sign-in is currently unavailable.</strong> {healthMsg}
+            </InlineNote>
+          )}
+          {verifyNotice && (
+            <InlineNote tone="info">
+              We've sent a verification email to <strong>{email}</strong>. You can use your account now;
+              verifying keeps it secure. <Link to="/verify-email">Resend or verify</Link>.
+            </InlineNote>
+          )}
 
           <Button type="button" variant="secondary" block disabled={busy} onClick={googleAuth}>
             <span className="auth__google">
@@ -172,6 +205,11 @@ export function Auth({ mode, onAuth }: { mode: "login" | "signup"; onAuth?: (ema
             </Button>
           </form>
 
+          {!isSignup && (
+            <p className="auth__switch">
+              <Link to="/forgot-password">Forgot password?</Link>
+            </p>
+          )}
           <p className="auth__switch">
             {isSignup ? "Already have an account? " : "New to ClipForge? "}
             <Link to={isSignup ? "/login" : "/signup"}>{isSignup ? "Sign in" : "Create an account"}</Link>

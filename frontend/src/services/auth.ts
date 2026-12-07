@@ -1,8 +1,11 @@
 import { FirebaseError } from "firebase/app";
 import {
+  applyActionCode,
+  confirmPasswordReset,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
@@ -156,4 +159,136 @@ export function onAuthChange(cb: (email: string | null) => void): () => void {
   return onAuthStateChanged(auth, (user) => {
     cb(user?.email ?? null);
   });
+}
+
+// ───────────────────────── password reset ─────────────────────────
+
+/**
+ * Map Firebase's password-reset codes to clear, actionable messages.
+ * Firebase returns `auth/user-not-found` for a reset request on an
+ * unregistered email (it deliberately does not confirm existence), and
+ * `auth/invalid-action-code` / `auth/expired-action-code` for a reset link
+ * that is malformed or has timed out.
+ */
+function formatPasswordResetError(error: unknown): Error {
+  if (error instanceof FirebaseError) {
+    switch (error.code) {
+      case "auth/invalid-email":
+        return new Error("Enter a valid email address.");
+      case "auth/user-not-found":
+        return new Error("No account found for that email. If it exists, the reset link may have expired — request a new one.");
+      case "auth/too-many-requests":
+        return new Error("Too many attempts. Please wait a moment and try again.");
+      case "auth/network-request-failed":
+        return new Error("Network problem — check your connection and try again.");
+      case "auth/operation-not-allowed":
+        return new Error("Email/Password sign-in is not enabled on this project's Firebase settings.");
+      case "auth/weak-password":
+        return new Error("Password must be at least 6 characters.");
+      case "auth/invalid-action-code":
+        return new Error("This reset link is invalid. Request a new password reset link.");
+      case "auth/expired-action-code":
+        return new Error("This reset link has expired. Request a new password reset link.");
+      case "auth/invalid-verification-code":
+        return new Error("The reset code is invalid. Request a new password reset link.");
+      default:
+        return new Error("Could not reset the password. Please try again.");
+    }
+  }
+  return error instanceof Error ? error : new Error("Could not reset the password. Please try again.");
+}
+
+/**
+ * Send a password-reset email. Firebase deliberately returns the same
+ * success response whether or not the email exists, so this never leaks
+ * which emails are registered — the caller shows a neutral confirmation.
+ */
+export async function requestPasswordReset(email: string): Promise<void> {
+  try {
+    await sendPasswordResetEmail(auth, email.trim());
+  } catch (error) {
+    throw formatPasswordResetError(error);
+  }
+}
+
+/**
+ * Complete a password reset with the code from the emailed link
+ * (`/reset-password?oobCode=...`). On success Firebase signs the user in
+ * with the new password, so the caller reloads the session.
+ */
+export async function completePasswordReset(oobCode: string, newPassword: string): Promise<{ user: User }> {
+  try {
+    await confirmPasswordReset(auth, oobCode, newPassword);
+    // confirmPasswordReset signs the user in; make sure the auth state is
+    // reflected before the router redirects to the dashboard.
+    await auth.authStateReady();
+    const user = auth.currentUser;
+    if (!user) throw new Error("Password was reset, but the session could not be restored. Please sign in.");
+    resetSessionGuard();
+    return { user };
+  } catch (error) {
+    throw formatPasswordResetError(error);
+  }
+}
+
+// ───────────────────────── email verification ─────────────────────────
+
+function formatEmailVerificationError(error: unknown): Error {
+  if (error instanceof FirebaseError) {
+    switch (error.code) {
+      case "auth/invalid-action-code":
+        return new Error("This verification link is invalid. Sign in and request a new verification email.");
+      case "auth/expired-action-code":
+        return new Error("This verification link has expired. Sign in and request a new verification email.");
+      case "auth/invalid-verification-code":
+        return new Error("The verification code is invalid. Request a new verification email.");
+      case "auth/operation-not-allowed":
+        return new Error("Email verification is not enabled on this project's Firebase settings.");
+      case "auth/network-request-failed":
+        return new Error("Network problem — check your connection and try again.");
+      default:
+        return new Error("Could not verify the email. Please request a new verification email.");
+    }
+  }
+  return error instanceof Error ? error : new Error("Could not verify the email. Please request a new verification email.");
+}
+
+/**
+ * Apply the email-verification code from the emailed link
+ * (`/verify-email?oobCode=...`). On success the user's email is marked
+ * verified; the session is reloaded so the rest of the app reflects it.
+ */
+export async function verifyEmailAction(oobCode: string): Promise<{ user: User }> {
+  try {
+    await applyActionCode(auth, oobCode);
+    await auth.authStateReady();
+    const user = auth.currentUser;
+    if (!user) throw new Error("Email was verified, but the session could not be restored. Please sign in.");
+    resetSessionGuard();
+    return { user };
+  } catch (error) {
+    throw formatEmailVerificationError(error);
+  }
+}
+
+/**
+ * Re-send the verification email to the currently signed-in user.
+ */
+export async function resendEmailVerification(): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error("Sign in first to resend the verification email.");
+  try {
+    await sendEmailVerification(user);
+  } catch (error) {
+    throw formatEmailVerificationError(error);
+  }
+}
+
+/**
+ * One-shot Firebase health probe for the auth screen. Returns the diagnosis
+ * (including `apiKeyValid`) so the UI can surface an invalid/expired API key
+ * proactively, instead of waiting for a failed sign-in attempt to reveal it.
+ */
+export async function getFirebaseHealth(): Promise<FirebaseDiagnosis | null> {
+  return probeFirebaseDiagnosis();
 }
