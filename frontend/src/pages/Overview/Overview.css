@@ -23,7 +23,7 @@
 .activity__dot--error { background: var(--danger); }
 .activity__dot--warning { background: var(--warning); }
 .activity__dot--info { background: var(--primary); }
-.activity__title { font-size: var(--fs-sm); color: var(--text); font-weight: 520; }
+.activity__title { font-size: var(--fs-sm); color: var(--text); font-weight: 500; }
 .activity__body { font-size: var(--fs-xs); color: var(--text-muted); margin-top: 1px; }
 .activity__time { font-size: 11px; color: var(--text-muted); white-space: nowrap; flex: 0 0 auto; }
 

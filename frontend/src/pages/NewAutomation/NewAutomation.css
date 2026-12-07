@@ -17,12 +17,12 @@
   font-size: var(--fs-sm);
   color: var(--text-muted);
 }
-.steps__item--active { border-color: var(--primary-border); background: var(--primary-soft); color: var(--primary); font-weight: 560; }
+.steps__item--active { border-color: var(--primary-border); background: var(--primary-soft); color: var(--primary); font-weight: 600; }
 .steps__item--done { color: var(--text-secondary); }
 .steps__index {
   width: 20px; height: 20px; border-radius: 50%;
   display: grid; place-items: center;
-  background: var(--bg-subtle); font-size: 11px; font-weight: 650;
+  background: var(--bg-subtle); font-size: 11px; font-weight: 600;
 }
 .steps__item--active .steps__index { background: var(--primary); color: #fff; }
 .steps__item--done .steps__index { background: var(--success-soft); color: var(--success); }
@@ -36,11 +36,11 @@
   background: var(--surface-sunken);
 }
 .source-preview__thumb { width: 132px; aspect-ratio: 16/9; object-fit: cover; border-radius: var(--r-sm); flex: 0 0 132px; }
-.source-preview__title { font-size: var(--fs-base); font-weight: 580; line-height: 1.4; }
+.source-preview__title { font-size: var(--fs-base); font-weight: 600; line-height: 1.4; }
 
 .link-toggle {
   background: none; border: 0; padding: 0;
-  color: var(--primary); font-size: var(--fs-sm); font-weight: 520;
+  color: var(--primary); font-size: var(--fs-sm); font-weight: 500;
 }
 .link-toggle:hover { text-decoration: underline; }
 
@@ -61,7 +61,7 @@
   font-size: var(--fs-sm);
 }
 .summary dt { color: var(--text-muted); }
-.summary dd { margin: 0; color: var(--text); font-weight: 520; text-align: right; }
+.summary dd { margin: 0; color: var(--text); font-weight: 500; text-align: right; }
 
 @media (max-width: 560px) {
   .source-preview { flex-direction: column; }
@@ -76,4 +76,4 @@
   border-radius: var(--r-md);
 }
 .source-bar__thumb { width: 72px; flex: 0 0 72px; aspect-ratio: 16/9; object-fit: cover; border-radius: var(--r-sm); }
-.source-bar__title { font-size: var(--fs-sm); font-weight: 560; }
+.source-bar__title { font-size: var(--fs-sm); font-weight: 600; }

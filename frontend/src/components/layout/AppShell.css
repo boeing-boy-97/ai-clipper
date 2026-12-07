@@ -3,7 +3,7 @@
   line-height: 1.45;
   color: var(--warning);
   background: var(--warning-soft);
-  border: 1px solid #f0dfb8;
+  border: 1px solid var(--warning-line);
   border-radius: var(--r-sm);
   padding: 7px 9px;
 }
@@ -18,7 +18,7 @@
   border-radius: 9px;
   background: var(--brand-grad);
   display: grid; place-items: center;
-  font-size: 13px; font-weight: 680; color: #fff;
+  font-size: 13px; font-weight: 700; color: #fff;
   box-shadow: var(--shadow-brand-sm);
 }
 .sidebar__email { font-size: var(--fs-xs); color: var(--text-muted); font-weight: 500; }
@@ -38,7 +38,7 @@
 .topbar__cta {
   display: inline-flex; align-items: center; height: 32px; padding: 0 12px;
   border-radius: var(--r-md); background: var(--brand-grad); color: #fff;
-  font-size: var(--fs-sm); font-weight: 560;
+  font-size: var(--fs-sm); font-weight: 600;
   box-shadow: var(--shadow-brand-sm);
 }
 .topbar__cta:hover { text-decoration: none; filter: brightness(1.05); }

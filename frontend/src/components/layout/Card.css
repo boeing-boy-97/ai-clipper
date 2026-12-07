@@ -16,7 +16,7 @@
   flex-wrap: wrap;
 }
 .card__head-text { min-width: 0; }
-.card__title { font-size: var(--fs-md); font-weight: 620; letter-spacing: -0.01em; }
+.card__title { font-size: var(--fs-md); font-weight: 600; letter-spacing: -0.01em; }
 .card__desc { margin-top: 2px; font-size: var(--fs-sm); color: var(--text-secondary); max-width: 70ch; }
 .card__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
 .card__body { padding: var(--s-5); }
@@ -39,7 +39,7 @@
 .stat-card__value {
   margin-top: 6px;
   font-size: var(--fs-2xl);
-  font-weight: 660;
+  font-weight: 600;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
   line-height: 1.1;

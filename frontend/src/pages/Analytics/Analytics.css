@@ -11,9 +11,9 @@
   border: 1px solid var(--border); border-radius: var(--r-lg);
 }
 .kpi__label { font-size: var(--fs-xs); color: var(--text-muted); }
-.kpi__value { font-size: var(--fs-2xl); font-weight: 650; color: var(--text); line-height: 1.15; }
+.kpi__value { font-size: var(--fs-2xl); font-weight: 600; color: var(--text); line-height: 1.15; }
 .kpi__sub { font-size: var(--fs-xs); color: var(--text-muted); }
-.kpi__value--muted { color: var(--text-muted); font-size: var(--fs-lg); font-weight: 560; }
+.kpi__value--muted { color: var(--text-muted); font-size: var(--fs-lg); font-weight: 600; }
 
 /* ── platform comparison table ── */
 .analytics-platforms { display: flex; flex-direction: column; gap: var(--s-3); }
@@ -24,7 +24,7 @@
 }
 .platform-row__name {
   display: flex; align-items: center; gap: var(--s-2);
-  font-size: var(--fs-sm); font-weight: 560; text-transform: capitalize;
+  font-size: var(--fs-sm); font-weight: 600; text-transform: capitalize;
 }
 .platform-row__bars { display: flex; flex-direction: column; gap: 4px; }
 .bar-line { display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-xs); }
@@ -45,10 +45,10 @@
 }
 .top-row:last-child { border-bottom: 0; padding-bottom: 0; }
 .top-row__rank {
-  font-size: var(--fs-xs); font-weight: 650; color: var(--text-muted);
+  font-size: var(--fs-xs); font-weight: 600; color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
-.top-row__title { font-size: var(--fs-sm); font-weight: 560; color: var(--text); }
+.top-row__title { font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
 .top-row__meta { font-size: var(--fs-xs); color: var(--text-muted); }
 .top-row__stat { text-align: right; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .top-row__stat span { display: block; font-size: 11px; color: var(--text-muted); }

@@ -22,7 +22,7 @@
 }
 .settings-list li:first-child { padding-top: 0; }
 .settings-list li:last-child { border-bottom: 0; padding-bottom: 0; }
-.settings-list strong { font-size: var(--fs-sm); font-weight: 560; display: block; }
+.settings-list strong { font-size: var(--fs-sm); font-weight: 600; display: block; }
 .settings-list p { margin: 2px 0 0; font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.5; max-width: 340px; }
 .settings-text { margin: 0 0 var(--s-3); font-size: var(--fs-sm); color: var(--text-secondary); line-height: 1.65; }
 .settings-text:last-child { margin-bottom: 0; }

@@ -41,7 +41,7 @@ body {
 .input:hover:not(:disabled),
 .select:hover:not(:disabled),
 .textarea:hover:not(:disabled) {
-  border-color: var(--text-muted);
+  border-color: var(--border-hover);
 }
 
 .input:focus,
@@ -49,7 +49,7 @@ body {
 .textarea:focus {
   outline: none;
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.18);
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.16);
 }
 
 .input:disabled,
@@ -62,7 +62,7 @@ body {
 
 .input::placeholder,
 .textarea::placeholder {
-  color: var(--text-muted);
+  color: var(--input-placeholder);
 }
 
 .textarea {
@@ -121,7 +121,7 @@ label > .radio {
 .table th {
   text-align: left;
   font-size: var(--fs-xs);
-  font-weight: 560;
+  font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
   color: var(--text-muted);

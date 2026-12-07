@@ -30,7 +30,7 @@
   padding: var(--s-5) var(--s-5) var(--s-4);
   border-bottom: 1px solid var(--border);
 }
-.modal__title { font-size: var(--fs-lg); font-weight: 640; letter-spacing: -0.015em; }
+.modal__title { font-size: var(--fs-lg); font-weight: 600; letter-spacing: -0.015em; }
 .modal__desc { margin-top: 3px; font-size: var(--fs-sm); color: var(--text-secondary); }
 .modal__close {
   border: 0; background: none; font-size: 20px; line-height: 1;
