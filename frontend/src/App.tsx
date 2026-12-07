@@ -11,6 +11,9 @@ import Landing from "./pages/Landing/Landing";
 // Firebase, Supabase and the dashboard code out of the entry chunk so the public
 // landing page can paint immediately (no NO_FCP under throttled conditions).
 const Auth = lazy(() => import("./pages/Auth/Auth").then((m) => ({ default: m.Auth })));
+const ForgotPassword = lazy(() => import("./pages/Auth/ForgotPassword").then((m) => ({ default: m.default })));
+const ResetPassword = lazy(() => import("./pages/Auth/ResetPassword").then((m) => ({ default: m.default })));
+const VerifyEmail = lazy(() => import("./pages/Auth/VerifyEmail").then((m) => ({ default: m.default })));
 const AppLayout = lazy(() =>
   import("./components/layout/AppLayout").then((m) => ({ default: m.AppLayout })),
 );
@@ -49,7 +52,10 @@ const AccountSettings = lazy(() =>
   import("./pages/AccountSettings/AccountSettings").then((m) => ({ default: m.default })),
 );
 
-const PUBLIC = ["/", "/login", "/signup"];
+// Auth screens reachable without a session — including the email-linked
+// flows (/reset-password, /verify-email) that a logged-out user opens from
+// an emailed link, and /forgot-password which is just a form.
+const PUBLIC = ["/", "/login", "/signup", "/forgot-password", "/reset-password", "/verify-email"];
 
 /** Route-level Suspense fallback so lazy chunks never produce a blank screen. */
 function PageFallback() {
@@ -161,6 +167,31 @@ function App() {
         element={
           <Suspense fallback={<PageFallback />}>
             <Auth mode="signup" onAuth={setEmail} />
+          </Suspense>
+        }
+      />
+
+      <Route
+        path="/forgot-password"
+        element={
+          <Suspense fallback={<PageFallback />}>
+            <ForgotPassword />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/reset-password"
+        element={
+          <Suspense fallback={<PageFallback />}>
+            <ResetPassword />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/verify-email"
+        element={
+          <Suspense fallback={<PageFallback />}>
+            <VerifyEmail />
           </Suspense>
         }
       />
