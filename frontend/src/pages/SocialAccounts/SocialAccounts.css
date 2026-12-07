@@ -20,10 +20,10 @@
   font-size: var(--fs-xs); font-weight: 600;
 }
 .account__id { min-width: 0; flex: 1; }
-.account__name { font-size: var(--fs-sm); font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account__name { font-size: var(--fs-sm); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account__sub { font-size: var(--fs-xs); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account__warn {
-  font-size: var(--fs-xs); color: var(--warning);
+  font-size: var(--fs-xs); color: var(--warning-ink);
   background: var(--warning-soft); border-radius: var(--r-sm); padding: 5px 8px;
 }
 .account__actions { display: flex; gap: 6px; flex-wrap: wrap; }

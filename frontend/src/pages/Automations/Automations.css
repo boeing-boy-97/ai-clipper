@@ -43,7 +43,7 @@
 .mode-card--active { border-color: var(--primary); background: var(--primary-soft); }
 .mode-card strong { font-size: var(--fs-sm); }
 .mode-card span { font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.45; }
-.mode-card__flag { font-size: 11px; color: var(--warning); font-weight: 560; }
+.mode-card__flag { font-size: 11px; color: var(--warning); font-weight: 600; }
 
 /* ── run history ── */
 .run-list { display: flex; flex-direction: column; }

@@ -5,7 +5,7 @@
   gap: 6px;
   border-radius: var(--r-md);
   border: 1px solid transparent;
-  font-weight: 560;
+  font-weight: 600;
   white-space: nowrap;
   transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast), box-shadow var(--t-fast);
 }
@@ -36,10 +36,10 @@
 .btn--ghost { background: transparent; color: var(--text-secondary); }
 .btn--ghost:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
 
-.btn--danger { background: var(--surface); border-color: #f2c9c5; color: var(--danger); }
+.btn--danger { background: var(--surface); border-color: var(--danger-line); color: var(--danger-ink); }
 .btn--danger:hover:not(:disabled) { background: var(--danger-soft); }
 
-.btn--link { background: none; border: 0; color: var(--primary); padding: 0; height: auto; font-weight: 560; }
+.btn--link { background: none; border: 0; color: var(--primary); padding: 0; height: auto; font-weight: 600; }
 .btn--link:hover { text-decoration: underline; }
 
 .btn:disabled { opacity: 0.55; box-shadow: none; }

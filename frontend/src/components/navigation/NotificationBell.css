@@ -16,7 +16,7 @@
   min-width: 16px; height: 16px; padding: 0 4px;
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: var(--r-pill); background: var(--primary); color: #fff;
-  font-size: 10px; font-weight: 650; line-height: 1;
+  font-size: 10px; font-weight: 600; line-height: 1;
   border: 2px solid var(--surface);
 }
 
@@ -35,7 +35,7 @@
 }
 .notif__link {
   background: none; border: 0; padding: 0; cursor: pointer;
-  color: var(--primary); font-size: var(--fs-xs); font-weight: 560;
+  color: var(--primary); font-size: var(--fs-xs); font-weight: 600;
 }
 .notif__link:disabled { color: var(--text-muted); cursor: default; }
 
@@ -56,13 +56,13 @@
   display: inline-flex; align-items: center; justify-content: center;
   font-size: 12px; font-weight: 700;
 }
-.notif__glyph--success { background: var(--success-soft); color: var(--success); }
-.notif__glyph--danger { background: var(--danger-soft); color: var(--danger); }
-.notif__glyph--warning { background: var(--warning-soft); color: var(--warning); }
+.notif__glyph--success { background: var(--success-soft); color: var(--success-ink); }
+.notif__glyph--danger { background: var(--danger-soft); color: var(--danger-ink); }
+.notif__glyph--warning { background: var(--warning-soft); color: var(--warning-ink); }
 .notif__glyph--info { background: var(--bg-subtle); color: var(--text-secondary); }
 
 .notif__body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
-.notif__title { font-size: var(--fs-sm); font-weight: 560; color: var(--text); }
+.notif__title { font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
 .notif__text {
   font-size: var(--fs-xs); color: var(--text-secondary); line-height: 1.45;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;

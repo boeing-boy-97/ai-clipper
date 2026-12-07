@@ -48,7 +48,7 @@
   font-size: clamp(32px, 4.6vw, 52px);
   line-height: 1.08;
   letter-spacing: -0.035em;
-  font-weight: 680;
+  font-weight: 700;
   margin: 0 0 var(--s-4);
   color: var(--text);
 }
@@ -103,7 +103,7 @@
 .mock-rows { display: flex; flex-direction: column; gap: 9px; }
 .mock-row { display: flex; align-items: center; gap: 9px; }
 .mock-thumb { width: 22px; height: 30px; border-radius: 4px; background: var(--brand-grad); flex: 0 0 22px; box-shadow: var(--shadow-xs); }
-.mock-pill { width: 44px; height: 12px; border-radius: 99px; background: var(--success-soft); margin-left: auto; border: 1px solid #c2e7d7; }
+.mock-pill { width: 44px; height: 12px; border-radius: 99px; background: var(--success-soft); margin-left: auto; border: 1px solid var(--success-line); }
 
 /* ── metrics strip ── */
 .landing__metrics {
@@ -114,13 +114,13 @@
 }
 .landing__metric { background: var(--surface); padding: var(--s-4) var(--s-5); display: flex; flex-direction: column; gap: 4px; transition: background var(--t-fast); }
 .landing__metric:hover { background: var(--surface-hover); }
-.landing__metric strong { font-size: var(--fs-sm); font-weight: 620; color: var(--text); }
+.landing__metric strong { font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
 .landing__metric span { font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.5; }
 
 /* ── sections ── */
 .landing__section { padding: var(--s-12) 0 0; }
-.landing__h2 { font-size: clamp(24px, 3.1vw, 32px); letter-spacing: -0.025em; font-weight: 650; margin: 0 0 var(--s-3); }
-.landing__h3 { font-size: var(--fs-lg); font-weight: 640; margin: 0 0 var(--s-2); }
+.landing__h2 { font-size: clamp(24px, 3.1vw, 32px); letter-spacing: -0.025em; font-weight: 600; margin: 0 0 var(--s-3); }
+.landing__h3 { font-size: var(--fs-lg); font-weight: 600; margin: 0 0 var(--s-2); }
 .landing__sub { font-size: var(--fs-md); line-height: 1.7; color: var(--text-secondary); max-width: 700px; margin: 0 0 var(--s-6); }
 
 .landing__steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: var(--s-4); }
@@ -146,7 +146,7 @@
   background: var(--brand-grad); box-shadow: var(--shadow-brand-sm);
   letter-spacing: 0.04em;
 }
-.landing__step h3 { font-size: var(--fs-md); font-weight: 640; margin: 0; }
+.landing__step h3 { font-size: var(--fs-md); font-weight: 600; margin: 0; }
 .landing__step p { margin: 0; font-size: var(--fs-sm); color: var(--text-secondary); line-height: 1.6; }
 
 .landing__section--split { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: var(--s-8); align-items: center; }

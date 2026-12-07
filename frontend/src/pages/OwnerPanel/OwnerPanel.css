@@ -52,7 +52,7 @@
 .owner-search .input { min-width: 180px; }
 
 .input--sm { padding: 4px 8px; font-size: var(--fs-xs); height: 30px; }
-.cell-strong { font-weight: 560; color: var(--text); }
+.cell-strong { font-weight: 600; color: var(--text); }
 .cell-mono { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-muted); }
 .cell-muted { color: var(--text-muted); font-size: var(--fs-xs); }
 .cell-actions { text-align: right; white-space: nowrap; }

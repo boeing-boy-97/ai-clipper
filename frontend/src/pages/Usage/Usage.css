@@ -25,7 +25,7 @@
 .usage-totals { display: grid; gap: var(--s-3); grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
 .usage-totals dt { font-size: var(--fs-xs); color: var(--text-muted); }
 .usage-totals dd {
-  margin: 2px 0 0; font-size: var(--fs-xl); font-weight: 650;
+  margin: 2px 0 0; font-size: var(--fs-xl); font-weight: 600;
   color: var(--text); font-variant-numeric: tabular-nums;
 }
 .usage-note { margin: var(--s-4) 0 0; font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.55; }
@@ -38,7 +38,7 @@
 }
 .usage-list li:last-child { border-bottom: 0; padding-bottom: 0; }
 
-.cell-strong { font-weight: 560; color: var(--text); }
+.cell-strong { font-weight: 600; color: var(--text); }
 .cell-mono { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-muted); }
 .cell-muted { color: var(--text-muted); font-size: var(--fs-xs); }
 

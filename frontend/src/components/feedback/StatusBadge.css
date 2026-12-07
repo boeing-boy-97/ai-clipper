@@ -7,7 +7,7 @@
   border-radius: var(--r-pill);
   border: 1px solid transparent;
   font-size: var(--fs-xs);
-  font-weight: 560;
+  font-weight: 600;
   text-transform: capitalize;
   white-space: nowrap;
 }
@@ -20,8 +20,8 @@
   color: var(--primary);
 }
 .badge--info .badge__dot { background: var(--brand-grad); }
-/* Badge text uses darker shades than the global semantic tokens so the small
-   12px label meets WCAG AA (4.5:1) against its soft background. */
-.badge--success { background: var(--success-soft); border-color: #c2e7d7; color: #156b50; }
-.badge--warning { background: var(--warning-soft); border-color: #f0dfb8; color: #8a5406; }
-.badge--danger { background: var(--danger-soft); border-color: #f2c9c5; color: #a8332f; }
+/* Badge text uses the semantic "ink" tokens (darker than the base semantic
+   colors) so the small 12px label meets WCAG AA (4.5:1) against its soft background. */
+.badge--success { background: var(--success-soft); border-color: var(--success-line); color: var(--success-ink); }
+.badge--warning { background: var(--warning-soft); border-color: var(--warning-line); color: var(--warning-ink); }
+.badge--danger { background: var(--danger-soft); border-color: var(--danger-line); color: var(--danger-ink); }

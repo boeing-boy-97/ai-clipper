@@ -1,7 +1,7 @@
 .page-title {
   font-size: var(--fs-2xl);
   line-height: 1.2;
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: -0.022em;
   color: var(--text);
 }
@@ -15,20 +15,20 @@
 
 .section-title {
   font-size: var(--fs-md);
-  font-weight: 620;
+  font-weight: 600;
   letter-spacing: -0.01em;
 }
 
 .card-title {
   font-size: var(--fs-base);
-  font-weight: 620;
+  font-weight: 600;
   color: var(--text);
 }
 
 .label {
   display: block;
   font-size: var(--fs-sm);
-  font-weight: 560;
+  font-weight: 600;
   color: var(--text-secondary);
   margin-bottom: var(--s-2);
 }

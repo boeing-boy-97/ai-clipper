@@ -52,6 +52,21 @@
   --danger: #e11d48;
   --danger-soft: #fdecef;
 
+  /* semantic ink — AA-contrast text on the soft semantic backgrounds above */
+  --success-ink: #0c7a52;
+  --warning-ink: #9a5208;
+  --danger-ink: #b3261e;
+  --info-ink: #3730a3;
+
+  /* semantic line — borders on soft semantic surfaces */
+  --success-line: #b9e8d4;
+  --warning-line: #f3e2b8;
+  --danger-line: #f5c9c4;
+
+  /* input field refinements (kept as tokens so every control matches) */
+  --input-placeholder: #9aa1b4;
+  --border-hover: #c4c9d8;
+
   /* elevation — soft, layered, brand-tinted */
   --shadow-xs: 0 1px 2px rgba(24, 27, 55, 0.06);
   --shadow-sm: 0 1px 3px rgba(24, 27, 55, 0.08), 0 1px 2px rgba(24, 27, 55, 0.04);
