@@ -63,7 +63,12 @@ export default function Automations() {
   const [sourceId, setSourceId] = useState("");
   const [mode, setMode] = useState<AutomationMode>("manual");
   const [clipCount, setClipCount] = useState(5);
+  const [privacy, setPrivacy] = useState<"private" | "unlisted" | "public">("private");
+  const [intervalMinutes, setIntervalMinutes] = useState<string>("");
+  const [maxPerDay, setMaxPerDay] = useState<number>(3);
   const [targetIds, setTargetIds] = useState<string[]>([]);
+  const [editingTargetsFor, setEditingTargetsFor] = useState<string | null>(null);
+  const [editTargetDraft, setEditTargetDraft] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     if (DEMO) { setLoading(false); return; }
@@ -75,7 +80,11 @@ export default function Automations() {
       ]);
       setItems(w);
       setProjects(p);
-      setAccounts((a as SocialAccount[]).filter((x) => x.status === "connected"));
+      setAccounts(
+        (a as SocialAccount[]).filter(
+          (x) => x.platform !== "google_drive" && x.status === "connected" && x.publishing_enabled,
+        ),
+      );
       setErr(null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not load automations");
@@ -98,16 +107,26 @@ export default function Automations() {
     if (!name.trim()) { setErr("Give the automation a name."); return; }
     setBusy("create"); setErr(null); setNote(null);
     try {
+      const parsedInterval = Number(intervalMinutes);
+      const schedule = Number.isFinite(parsedInterval) && parsedInterval >= 15
+        ? {
+            intervalMinutes: parsedInterval,
+            maxPerDay: Math.max(1, Math.min(50, maxPerDay || 3)),
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+          }
+        : null;
       await automationApi.create({
         name: name.trim(),
         project_id: projectId || null,
         source_id: sourceId || null,
         mode,
-        settings: { clip_count: clipCount },
+        settings: { clip_count: clipCount, privacy, aspect_ratio: "9:16", default_hashtags: ["#Shorts"] },
         target_account_ids: targetIds,
+        schedule,
       });
       setName(""); setProjectId(""); setSourceId(""); setMode("manual");
-      setClipCount(5); setTargetIds([]); setCreating(false);
+      setClipCount(5); setPrivacy("private"); setIntervalMinutes(""); setMaxPerDay(3);
+      setTargetIds([]); setCreating(false);
       setNote("Automation created.");
       await load();
     } catch (e) {
@@ -195,6 +214,32 @@ export default function Automations() {
               </select>
             </Field>
 
+            <Field label="YouTube privacy" htmlFor="auto-privacy">
+              <select id="auto-privacy" className="select" value={privacy}
+                onChange={(e) => setPrivacy(e.target.value as "private" | "unlisted" | "public")}>
+                <option value="private">Private</option>
+                <option value="unlisted">Unlisted</option>
+                <option value="public">Public</option>
+              </select>
+            </Field>
+            <Field label="Schedule (optional)" htmlFor="auto-interval" hint="Leave manual-only unless you want recurring runs.">
+              <select id="auto-interval" className="select" value={intervalMinutes}
+                onChange={(e) => setIntervalMinutes(e.target.value)}>
+                <option value="">Manual runs only</option>
+                <option value="60">Every hour</option>
+                <option value="360">Every 6 hours</option>
+                <option value="720">Every 12 hours</option>
+                <option value="1440">Daily</option>
+                <option value="10080">Weekly</option>
+              </select>
+            </Field>
+            {intervalMinutes && (
+              <Field label="Max runs per day" htmlFor="auto-maxday" hint="Safety cap against runaway AI spend.">
+                <input id="auto-maxday" className="input" type="number" min={1} max={50}
+                  value={maxPerDay} onChange={(e) => setMaxPerDay(Number(e.target.value) || 1)} />
+              </Field>
+            )}
+
             <div className="settings-form__foot" style={{ gridColumn: "1 / -1" }}>
               <span className="hint">Publishing mode</span>
             </div>
@@ -214,31 +259,31 @@ export default function Automations() {
             ))}
           </div>
 
-          {mode !== "manual" && (
-            <div className="mt-4">
-              <Field label="Target accounts" htmlFor="auto-accounts"
-                hint={accounts.length
-                  ? "Automatic modes only publish to the accounts you select here."
-                  : "Connect a YouTube or Instagram account first."}>
-                <div className="stack gap-2" id="auto-accounts">
-                  {accounts.length === 0 && <span className="hint">No connected accounts.</span>}
-                  {accounts.map((a) => (
-                    <label key={a.id} className="row gap-2" style={{ cursor: "pointer" }}>
-                      <input
-                        type="checkbox" className="checkbox"
-                        checked={targetIds.includes(a.id)}
-                        onChange={(e) => setTargetIds((prev) =>
-                          e.target.checked ? [...prev, a.id] : prev.filter((x) => x !== a.id))}
-                      />
-                      <span className="text-sm">
-                        {a.platform} — {a.display_name ?? a.username ?? a.external_account_id}
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </Field>
-            </div>
-          )}
+          <div className="mt-4">
+            <Field label="Target accounts" htmlFor="auto-accounts"
+              hint={accounts.length
+                ? "Rendered Shorts hand off to the publishing queue for these connected channels."
+                : "Connect a YouTube or Instagram account first in Social accounts."}>
+              <div className="stack gap-2" id="auto-accounts">
+                {accounts.length === 0 && (
+                  <Link className="btn btn--secondary btn--sm" to="/social-accounts">Connect YouTube or Instagram</Link>
+                )}
+                {accounts.map((a) => (
+                  <label key={a.id} className="row gap-2" style={{ cursor: "pointer" }}>
+                    <input
+                      type="checkbox" className="checkbox"
+                      checked={targetIds.includes(a.id)}
+                      onChange={(e) => setTargetIds((prev) =>
+                        e.target.checked ? [...prev, a.id] : prev.filter((x) => x !== a.id))}
+                    />
+                    <span className="text-sm">
+                      {a.platform} — {a.display_name ?? a.username ?? a.external_account_id}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </Field>
+          </div>
 
           <div className="settings-form__foot mt-4">
             <Link className="btn btn--secondary btn--sm" to="/new">Need a source? Create one</Link>
@@ -267,8 +312,9 @@ export default function Automations() {
                   <div>
                     <div className="auto-card__title">{w.name}</div>
                     <div className="auto-card__sub">
-                      {w.project_id ? "Project attached" : "No project attached"} ·{" "}
+                      {w.project_id ? <Link to={`/projects/${w.project_id}`}>Open project</Link> : "No project attached"} ·{" "}
                       {w.target_account_ids.length} target account(s)
+                      {typeof w.settings?.privacy === "string" ? ` · privacy: ${w.settings.privacy}` : ""}
                     </div>
                   </div>
                   <div className="auto-card__badges">
@@ -292,10 +338,45 @@ export default function Automations() {
                     <dd>{String(w.settings?.clip_count ?? 5)}</dd>
                   </div>
                   <div>
-                    <dt>Updated</dt>
-                    <dd>{new Date(w.updated_at).toLocaleDateString()}</dd>
+                    <dt>Next scheduled</dt>
+                    <dd>{w.next_run_at ? new Date(w.next_run_at).toLocaleString() : "Manual only"}</dd>
                   </div>
                 </dl>
+
+                {editingTargetsFor === w.id && (
+                  <div className="mb-3 stack gap-2">
+                    <span className="hint">Select connected channels for this automation:</span>
+                    {accounts.length === 0 ? (
+                      <Link className="btn btn--secondary btn--sm" to="/social-accounts">Connect YouTube or Instagram first</Link>
+                    ) : (
+                      accounts.map((a) => (
+                        <label key={a.id} className="row gap-2" style={{ cursor: "pointer" }}>
+                          <input
+                            type="checkbox"
+                            className="checkbox"
+                            checked={editTargetDraft.includes(a.id)}
+                            onChange={(e) => setEditTargetDraft((prev) =>
+                              e.target.checked ? [...prev, a.id] : prev.filter((x) => x !== a.id))}
+                          />
+                          <span className="text-sm">{a.platform} — {a.display_name ?? a.username ?? a.external_account_id}</span>
+                        </label>
+                      ))
+                    )}
+                    <div className="row gap-2">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={async () => {
+                          await act(`${w.id}-targets`, () => automationApi.update(w.id, { target_account_ids: editTargetDraft }), "Target channels updated.");
+                          setEditingTargetsFor(null);
+                        }}
+                      >
+                        Save channels
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setEditingTargetsFor(null)}>Cancel</Button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="auto-card__actions">
                   <Button
@@ -314,6 +395,15 @@ export default function Automations() {
                       Cancel run
                     </Button>
                   )}
+                  <Button
+                    size="sm" variant="secondary"
+                    onClick={() => {
+                      setEditingTargetsFor(editingTargetsFor === w.id ? null : w.id);
+                      setEditTargetDraft(w.target_account_ids);
+                    }}
+                  >
+                    Channels ({w.target_account_ids.length})
+                  </Button>
                   <Button
                     size="sm" variant="secondary"
                     onClick={() => act(`${w.id}-toggle`,

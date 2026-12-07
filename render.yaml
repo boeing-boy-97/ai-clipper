@@ -10,6 +10,10 @@
 # Render injects PORT itself (default 10000) — the app reads it, so it is
 # deliberately not declared here. Likewise RENDER_EXTERNAL_URL is injected
 # by Render and used as the API public URL fallback in env.ts.
+#
+# Note: The FFmpeg + yt-dlp media worker lives in worker/ (deploy on Railway/Fly/VPS).
+# The standalone publisher/ container is optional now that the backend API includes an
+# in-process resumable YouTube Shorts & Instagram Reels uploader (IN_PROCESS_PUBLISHER=true).
 services:
   - type: web
     name: ai-clipper-api
@@ -19,9 +23,7 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
-      # The API fails fast at boot in production without these
-      # (see backend/src/config/env.ts). sync:false = Render prompts for
-      # the value when the blueprint is applied; nothing secret is in git.
+      # ── Required core config (API fails fast at boot without these) ───────
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
@@ -32,11 +34,11 @@ services:
         generateValue: true
       # Must decode to exactly 32 bytes. Generate with:
       #   openssl rand -base64 32
-      # The worker/publisher must use the SAME value to decrypt credentials.
+      # The worker/publisher MUST use the SAME value to decrypt stored credentials.
       - key: CREDENTIAL_ENCRYPTION_KEY
         sync: false
       # Shared secret for worker/publisher -> API internal endpoints.
-      # If generated here, copy the same value to those services.
+      # Copy the exact same value to worker/ (and publisher/ if deployed).
       - key: WORKER_TOKEN
         generateValue: true
       # Comma-separated browser origins allowed by CORS (your Vercel domain).
@@ -45,16 +47,58 @@ services:
       # Optional: defaults to Render's RENDER_EXTERNAL_URL when unset.
       - key: API_PUBLIC_URL
         sync: false
-      # Optional: without Redis the API falls back to Postgres polling.
+
+      # ── Storage & optional Redis queue/rate-limiter ───────────────────────
       - key: REDIS_URL
         sync: false
       - key: STORAGE_DRIVER
         value: supabase
       - key: SUPABASE_STORAGE_BUCKET
         value: ac-media
-      # Opt-in, and must match the worker's YOUTUBE_DOWNLOAD_ENABLED: the API
-      # advertises "youtube_download": true only when this is "true", and the
-      # worker defaults to the same off-state. Leave as "false" unless the
-      # worker is fully configured (yt-dlp + ffmpeg) and the content is owned.
+
+      # ── Video source imports (must match worker/ flags) ───────────────────
       - key: YOUTUBE_DOWNLOAD_ENABLED
         value: "false"
+      - key: DRIVE_DOWNLOAD_ENABLED
+        value: "false"
+      # Optional: YouTube Data API v3 key for richer duration/metadata checks
+      - key: YOUTUBE_API_KEY
+        sync: false
+
+      # ── In-process publishing & scheduler (works without separate publisher/) ─
+      - key: IN_PROCESS_PUBLISHER
+        value: "true"
+      - key: INTERNAL_SCHEDULER_ENABLED
+        value: "true"
+      - key: SCHEDULER_POLL_SECONDS
+        value: "30"
+
+      # ── OAuth apps (can also be configured in-app via Owner Panel /owner) ──
+      - key: YOUTUBE_CLIENT_ID
+        sync: false
+      - key: YOUTUBE_CLIENT_SECRET
+        sync: false
+      - key: YOUTUBE_REDIRECT_URI
+        sync: false
+      - key: GOOGLE_DRIVE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_DRIVE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_DRIVE_REDIRECT_URI
+        sync: false
+      - key: META_APP_ID
+        sync: false
+      - key: META_APP_SECRET
+        sync: false
+      - key: META_REDIRECT_URI
+        sync: false
+
+      # ── AI provider keys (can also be configured in-app via /integrations) ─
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash

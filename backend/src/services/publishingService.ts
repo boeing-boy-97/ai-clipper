@@ -66,18 +66,62 @@ export async function createPublishingJobs(input: {
     if (clip.status !== "completed" || !clip.object_key) {
       throw conflict(`Clip "${clip.title}" is not rendered yet`);
     }
-    const adapter = getAdapter(String(clip.aspect_ratio === "9:16" ? (accounts[0].platform) : accounts[0].platform));
     const duration = Number(clip.duration_seconds ?? 0);
-    if (duration > adapter.constraints.maxDurationSeconds) {
-      throw badRequest(
-        `Clip "${clip.title}" is ${Math.round(duration)}s; ${accounts[0].platform} allows ${adapter.constraints.maxDurationSeconds}s max`,
-      );
-    }
+    const storedMeta = (clip.metadata && typeof clip.metadata === "object"
+      ? clip.metadata as Record<string, Record<string, unknown>>
+      : {}) ?? {};
 
     for (const account of accounts) {
+      const adapter = getAdapter(String(account.platform));
+      if (duration > adapter.constraints.maxDurationSeconds) {
+        throw badRequest(
+          `Clip "${clip.title}" is ${Math.round(duration)}s; ${account.platform} allows ${adapter.constraints.maxDurationSeconds}s max`,
+        );
+      }
+
+      const platformMeta = storedMeta[account.platform] ?? {};
       const status: JobStatus = input.when === "schedule" ? "scheduled" : "pending_approval";
       const idempotencyKey =
         `${clip.id}:${account.id}:${status}:${input.scheduledAt ?? "manual"}`;
+
+      const fallbackTitle = String(platformMeta.title ?? clip.title ?? "Short clip").trim().slice(0, 100) || "Short clip";
+      const baseTitle = (input.metadata?.title ?? fallbackTitle).trim().slice(0, 100) || fallbackTitle;
+      const baseDescription = (
+        input.metadata?.description ??
+        (typeof platformMeta.description === "string" ? platformMeta.description : undefined) ??
+        clip.caption_text?.slice(0, 900) ??
+        ""
+      ).trim() || baseTitle;
+      const baseCaption = (
+        input.metadata?.caption ??
+        (typeof platformMeta.caption === "string" ? platformMeta.caption : undefined) ??
+        clip.caption_text?.slice(0, 2200) ??
+        ""
+      ).trim() || baseTitle;
+
+      const rawHashtags = input.metadata?.hashtags?.length
+        ? input.metadata.hashtags
+        : Array.isArray(platformMeta.hashtags)
+          ? (platformMeta.hashtags as string[])
+          : [];
+      const hashtags = [...rawHashtags];
+      if (
+        account.platform === "youtube" &&
+        clip.aspect_ratio === "9:16" &&
+        duration <= 180 &&
+        !hashtags.some((h) => h.replace(/^#/, "").toLowerCase() === "shorts") &&
+        !baseDescription.toLowerCase().includes("#shorts") &&
+        !baseTitle.toLowerCase().includes("#shorts")
+      ) {
+        hashtags.push("#Shorts");
+      }
+
+      const tags = input.metadata?.tags?.length
+        ? input.metadata.tags
+        : Array.isArray(platformMeta.tags)
+          ? (platformMeta.tags as string[])
+          : [];
+
       const { data, error: insErr } = await supabaseAdmin
         .from("ac_publishing_jobs")
         .upsert(
@@ -88,11 +132,11 @@ export async function createPublishingJobs(input: {
             platform: account.platform,
             status,
             scheduled_at: input.scheduledAt ?? null,
-            title: input.metadata?.title ?? clip.title,
-            description: input.metadata?.description ?? clip.caption_text?.slice(0, 900) ?? "",
-            caption: input.metadata?.caption ?? clip.caption_text?.slice(0, 2200) ?? "",
-            hashtags: input.metadata?.hashtags ?? [],
-            tags: input.metadata?.tags ?? [],
+            title: baseTitle,
+            description: baseDescription,
+            caption: baseCaption,
+            hashtags,
+            tags,
             privacy: input.privacy ?? "private",
             // durable snapshot: later workflow edits must not mutate a queued post
             settings_snapshot: {

@@ -9,9 +9,10 @@ import { ErrorState, InlineError, InlineNote, LoadingBlock } from "../../compone
 import "./SocialAccounts.css";
 
 const PLATFORMS = [
-  { id: "youtube", label: "YouTube", note: "Publishes Shorts to a channel you authorize. Requires the youtube.upload scope." },
-  { id: "instagram", label: "Instagram", note: "Publishes Reels to an Instagram Business or Creator account linked to a Facebook Page." },
-  { id: "tiktok", label: "TikTok", note: "Not available yet — the Content Posting API requires app approval.", soon: true },
+  { id: "youtube", route: "youtube", icon: "▶", label: "YouTube", note: "Publishes Shorts directly to a channel you authorize. Requires the youtube.upload scope.", publishable: true },
+  { id: "instagram", route: "instagram", icon: "◎", label: "Instagram", note: "Publishes Reels to an Instagram Business or Creator account linked to a Facebook Page.", publishable: true },
+  { id: "google_drive", route: "google-drive", icon: "△", label: "Google Drive", note: "Imports source videos from your Google Drive (read-only drive.readonly scope).", publishable: false },
+  { id: "tiktok", route: "tiktok", icon: "♪", label: "TikTok", note: "Not available yet — the Content Posting API requires app approval.", soon: true, publishable: true },
 ] as const;
 
 export default function SocialAccounts() {
@@ -31,10 +32,10 @@ export default function SocialAccounts() {
   }
   useEffect(() => { load(); }, []);
 
-  async function connect(platform: "youtube" | "instagram") {
-    setBusy(platform); setErr(null);
+  async function connect(route: "youtube" | "instagram" | "google-drive") {
+    setBusy(route); setErr(null);
     try {
-      const { authorize_url } = await socialApi.connectUrl(platform);
+      const { authorize_url } = await socialApi.connectUrl(route);
       window.location.href = authorize_url;
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not start authorization");
@@ -89,7 +90,7 @@ export default function SocialAccounts() {
               return (
                 <Card
                   key={p.id}
-                  title={<span className="accounts-title"><span className="accounts-icon" aria-hidden>{p.id === "youtube" ? "▶" : p.id === "instagram" ? "◎" : "♪"}</span>{p.label}</span>}
+                  title={<span className="accounts-title"><span className="accounts-icon" aria-hidden>{p.icon}</span>{p.label}</span>}
                   description={p.note}
                   actions={
                     soon ? <Badge tone="warning">Coming soon</Badge>
@@ -108,7 +109,8 @@ export default function SocialAccounts() {
                             <div className="account__id">
                               <div className="account__name">{a.display_name ?? a.external_account_id}</div>
                               <div className="account__sub">
-                                {a.username ?? a.account_type ?? "—"} · {a.scopes.length} scopes · publishing {a.publishing_enabled ? "enabled" : "disabled"}
+                                {a.username ?? a.account_type ?? "—"} · {a.scopes.length} scopes
+                                {p.publishable ? ` · publishing ${a.publishing_enabled ? "enabled" : "disabled"}` : " · read-only import"}
                               </div>
                             </div>
                             <StatusBadge status={a.status} />
@@ -121,6 +123,12 @@ export default function SocialAccounts() {
                           <div className="account__actions">
                             <Button size="sm" disabled={busy === a.id + "verify"} loading={busy === a.id + "verify"}
                               onClick={() => act(a.id, () => socialApi.verify(a.id), "verify")}>Test connection</Button>
+                            {p.publishable && (
+                              <Button size="sm" variant="secondary" disabled={busy === a.id + "toggle"}
+                                onClick={() => act(a.id, () => socialApi.togglePublishing(a.id, !a.publishing_enabled), "toggle")}>
+                                {a.publishing_enabled ? "Pause publishing" : "Enable publishing"}
+                              </Button>
+                            )}
                             <Button size="sm" variant="ghost" disabled={busy === a.id + "refresh"}
                               onClick={() => act(a.id, () => socialApi.refresh(a.id), "refresh")}>Refresh token</Button>
                             <Button size="sm" variant="danger" disabled={busy === a.id + "disconnect"}
@@ -139,9 +147,9 @@ export default function SocialAccounts() {
                       variant={linked.length ? "secondary" : "primary"}
                       block
                       className="mt-3"
-                      disabled={busy === p.id}
-                      loading={busy === p.id}
-                      onClick={() => connect(p.id as "youtube" | "instagram")}
+                      disabled={busy === p.route}
+                      loading={busy === p.route}
+                      onClick={() => connect(p.route as "youtube" | "instagram" | "google-drive")}
                     >
                       {linked.length ? `Connect another ${p.label} account` : `Connect ${p.label}`}
                     </Button>

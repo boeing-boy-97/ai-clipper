@@ -12,7 +12,7 @@ from app.database.credentials import resolve_user_ai_config
 from app.database.repository import repository
 from app.ingestion.media_validator import validate_landed_file
 from app.ingestion.r2_downloader import download_source
-from app.ingestion.google_drive_importer import download_google_drive
+from app.ingestion.google_drive_importer import ImportError_ as DriveImportError, download_google_drive
 from app.ingestion.youtube_importer import ImportError_, download_youtube
 from app.media.audio_extractor import extract_audio
 from app.media.probe import MediaError, probe
@@ -312,9 +312,10 @@ def run_process_job(job: dict) -> dict:
         # 7 ── upload
         state.stage("uploading", f"Uploading {len(rendered)} clip(s)")
         base = f"users/{job['user_id']}/projects/{job['project_id']}"
+        job_tag = str(job_id)[:8]
         for i, item in enumerate(rendered):
             state.intra("uploading", (i + 0.5) / len(rendered), f"Uploading clip {i + 1} of {len(rendered)}")
-            name = f"clip-{i + 1:03d}"
+            name = f"clip-{job_tag}-{i + 1:03d}"
             video_key = storage.upload(item["video"], f"{base}/clips/{name}.mp4", "video/mp4")
             thumb_key = storage.upload(item["thumb"], f"{base}/thumbnails/{name}.jpg", "image/jpeg")
             srt_key = None
@@ -331,7 +332,10 @@ def run_process_job(job: dict) -> dict:
         mark("CLIPS_UPLOADED")
 
         # 8 ── bookkeeping
-        repository.update_source(job["source_id"], {"object_key": source.get("object_key") or local.name})
+        # Keep object_key NULL for remote sources (YouTube/Drive) whose raw media was not uploaded
+        # to cloud storage — writing local.name here would break re-runs and clip re-renders with 404.
+        if source.get("object_key"):
+            repository.update_source(job["source_id"], {"object_key": source["object_key"]})
         repository.update_project(job["project_id"], {"status": "completed"})
         repository.record_usage({
             "user_id": job["user_id"], "job_id": job_id, "project_id": job["project_id"],
@@ -481,8 +485,11 @@ def run_job(job: dict) -> dict:
     except StageCancelled:
         log.warning("job %s cancelled", job["id"])
         return {"cancelled": True}
-    except (MediaError, ImportError_) as exc:
-        code = "media_error" if isinstance(exc, MediaError) else "import_error"
+    except (MediaError, ImportError_, DriveImportError) as exc:
+        if isinstance(exc, MediaError):
+            code = "media_error"
+        else:
+            code = "transient_network" if getattr(exc, "retryable", False) else "import_error"
         _fail(job, code, str(exc))
         return {"error": str(exc)}
     except (TranscriptionError, AIErrorAlias) as exc:  # type: ignore[misc]

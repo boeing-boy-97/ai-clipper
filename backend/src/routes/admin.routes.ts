@@ -12,6 +12,8 @@ import {
   findOrphansForUser,
   retentionPlan,
 } from "../services/storageCleanupService.js";
+import { runPublisherTick } from "../services/publisherService.js";
+import { runDueWorkflows } from "../services/automationService.js";
 
 /**
  * Owner/admin surface for the owner control center.
@@ -216,12 +218,13 @@ adminRoutes.get("/publishing", async (_req, res, next) => {
 adminRoutes.get("/health", async (_req, res, next) => {
   try {
     const started = Date.now();
-    const [{ count: queued }, { count: staleJobs }, { count: duePublishes }, { data: lastJob }] = await Promise.all([
+    const [{ count: queued }, { count: staleJobs }, { count: duePublishes }, { data: lastJob }, { data: lastBeat }] = await Promise.all([
       supabaseAdmin.from("ac_jobs").select("id", { count: "exact", head: true }).in("status", ["queued", "retrying"]),
       supabaseAdmin.from("ac_jobs").select("id", { count: "exact", head: true }).eq("status", "processing"),
       supabaseAdmin.from("ac_publishing_jobs").select("id", { count: "exact", head: true })
-        .eq("status", "scheduled").lte("scheduled_at", new Date().toISOString()),
+        .in("status", ["queued", "scheduled"]).or(`status.eq.queued,scheduled_at.lte.${new Date().toISOString()}`),
       supabaseAdmin.from("ac_jobs").select("created_at").order("created_at", { ascending: false }).limit(1).maybeSingle(),
+      supabaseAdmin.from("ac_jobs").select("heartbeat_at").not("heartbeat_at", "is", null).order("heartbeat_at", { ascending: false }).limit(1).maybeSingle(),
     ]);
 
     res.json({
@@ -232,10 +235,37 @@ adminRoutes.get("/health", async (_req, res, next) => {
         processing_jobs: staleJobs ?? 0,
         due_publishing: duePublishes ?? 0,
         last_job_at: lastJob?.created_at ?? null,
-        // The API can only observe what the DB says; the worker heartbeat is the real liveness signal.
-        worker_seen: !!lastJob,
+        last_worker_heartbeat_at: lastBeat?.heartbeat_at ?? null,
+        // True only when a worker has actually claimed a job and written a heartbeat.
+        worker_seen: !!lastBeat?.heartbeat_at,
       },
     });
+  } catch (e) { next(e); }
+});
+
+/** Owner manual trigger: run one lease-fenced publishing queue tick right now. */
+adminRoutes.post("/ticks/publishing", async (req, res, next) => {
+  try {
+    const result = await runPublisherTick(`owner:${req.user!.id.slice(0, 8)}`);
+    await audit(req, "admin.tick.publishing", undefined, {
+      released: result.released,
+      claimed: result.claimed,
+      recovered: result.recovered,
+    });
+    res.json({ success: true, data: result });
+  } catch (e) { next(e); }
+});
+
+/** Owner manual trigger: start any due scheduled automation workflows right now. */
+adminRoutes.post("/ticks/automation", async (req, res, next) => {
+  try {
+    const result = await runDueWorkflows({ limit: 5 });
+    await audit(req, "admin.tick.automation", undefined, {
+      due: result.due,
+      started: result.started.length,
+      skipped: result.skipped.length,
+    });
+    res.json({ success: true, data: result });
   } catch (e) { next(e); }
 });
 

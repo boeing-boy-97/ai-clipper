@@ -137,7 +137,15 @@ export function uploadToSignedUrl(
 // ─────────────────────────── public API ───────────────────────────
 export const api = {
   validateYoutube: (url: string) =>
-    request<{ video_id: string; title: string; channel: string; thumbnail: string; duration_seconds: number | null; embed_url: string }>(
+    request<{
+      video_id: string;
+      title: string;
+      channel: string;
+      thumbnail: string;
+      duration_seconds: number | null;
+      embed_url: string;
+      download_supported?: boolean;
+    }>(
       "/youtube/validate", { method: "POST", body: JSON.stringify({ url }) },
     ),
 
@@ -152,10 +160,17 @@ export const api = {
   deleteProject: (id: string) => request<unknown>(`/projects/${id}`, { method: "DELETE" }),
 
   /** The one-click automated path: YouTube URL → import → transcript → clips. */
-  startFromYoutube: (projectId: string, url: string, settings: Partial<ClipSettings>) =>
-    request<{ source: Source; job_id: string; metadata: { title: string } }>("/sources/youtube", {
+  startFromYoutube: (projectId: string, url: string, settings: Partial<ClipSettings>, autoStart = true) =>
+    request<{ source: Source; job_id: string | null; metadata: { title: string } }>("/sources/youtube", {
       method: "POST",
-      body: JSON.stringify({ project_id: projectId, url, rights_confirmed: true, settings, auto_start: true }),
+      body: JSON.stringify({ project_id: projectId, url, rights_confirmed: true, settings, auto_start: autoStart }),
+    }),
+
+  /** Google Drive URL → drive.readonly import → transcript → clips. */
+  startFromDrive: (projectId: string, url: string, settings: Partial<ClipSettings>, autoStart = true) =>
+    request<{ source: Source; job_id: string | null; metadata: { title: string } }>("/sources/drive", {
+      method: "POST",
+      body: JSON.stringify({ project_id: projectId, url, rights_confirmed: true, settings, auto_start: autoStart }),
     }),
 
   uploadUrl: (input: { project_id: string; filename: string; content_type: string; size_bytes: number }) =>

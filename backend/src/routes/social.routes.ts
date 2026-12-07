@@ -254,6 +254,27 @@ socialRoutes.post("/accounts/:id/refresh", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+socialRoutes.patch("/accounts/:id", async (req, res, next) => {
+  try {
+    const account = await getOwnedAccount(req.params.id, req.user!.id);
+    if (account.platform === "google_drive") {
+      throw badRequest("Google Drive accounts are used for video imports, not publishing");
+    }
+    const enabled = req.body?.publishing_enabled;
+    if (typeof enabled !== "boolean") throw badRequest("publishing_enabled boolean is required");
+    const { data, error } = await supabaseAdmin
+      .from("ac_social_accounts")
+      .update({ publishing_enabled: enabled })
+      .eq("id", account.id)
+      .eq("user_id", req.user!.id)
+      .select("id, platform, external_account_id, display_name, username, avatar_url, account_type, status, scopes, publishing_enabled, last_verified_at, last_error, created_at")
+      .single();
+    if (error) throw badRequest(error.message);
+    await audit(req, "social.publishing_toggled", { type: "social", id: account.id }, { publishing_enabled: enabled });
+    res.json({ success: true, data });
+  } catch (e) { next(e); }
+});
+
 socialRoutes.delete("/accounts/:id", async (req, res, next) => {
   try {
     await disconnectAccount(req.params.id, req.user!.id);

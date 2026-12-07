@@ -7,7 +7,7 @@ import {
 import { logger } from "../utils/logger.js";
 import { env } from "../config/env.js";
 import { syncRecentlyPublishedMetrics } from "../services/metricsService.js";
-import { runPublisherTick } from "../services/publisherService.js";
+import { claimAndPublishSingleJob, runPublisherTick, triggerImmediatePublish } from "../services/publisherService.js";
 import { audit } from "../utils/audit.js";
 import { rateLimit } from "../middleware/rateLimit.js";
 import { serviceAuth, serviceRateLimit, requireScope } from "../middleware/serviceAuth.js";
@@ -115,6 +115,7 @@ publishingRoutes.post("/jobs/:id/approve", async (req, res, next) => {
     const scheduledAt = typeof req.body?.scheduled_at === "string" ? req.body.scheduled_at : undefined;
     const job = await approveJob(req.params.id, req.user!.id, { scheduledAt });
     await audit(req, "publishing.approved", { type: "publishing_job", id: job.id }, { status: job.status });
+    if (job.status === "queued") triggerImmediatePublish("approve");
     res.json({ success: true, data: job });
   } catch (e) { next(e); }
 });
@@ -124,7 +125,21 @@ publishingRoutes.post("/jobs/bulk-approve", async (req, res, next) => {
     const ids = z.object({ job_ids: z.array(z.string().uuid()).min(1).max(50) }).parse(req.body).job_ids;
     const result = await bulkApprove(ids, req.user!.id);
     await audit(req, "publishing.bulk_approved", undefined, { approved: result.approved, failed: result.failed.length });
+    if (result.approved > 0) triggerImmediatePublish("bulk-approve");
     res.json({ success: true, data: result });
+  } catch (e) { next(e); }
+});
+
+publishingRoutes.post("/jobs/:id/publish-now", rateLimit({ windowMs: 60_000, max: 15 }), async (req, res, next) => {
+  try {
+    const owned = await assertJobOwner(req.params.id, req.user!.id);
+    const job = owned.status === "pending_approval"
+      ? await approveJob(owned.id, req.user!.id)
+      : owned;
+    const outcome = await claimAndPublishSingleJob(job.id, `api-direct:${req.user!.id.slice(0, 8)}`);
+    const fresh = await assertJobOwner(job.id, req.user!.id);
+    await audit(req, "publishing.publish_now", { type: "publishing_job", id: job.id }, { status: fresh.status });
+    res.json({ success: true, data: { job: fresh, outcome } });
   } catch (e) { next(e); }
 });
 
@@ -140,6 +155,7 @@ publishingRoutes.post("/jobs/:id/retry", async (req, res, next) => {
   try {
     const job = await retryJob(req.params.id, req.user!.id);
     await audit(req, "publishing.retried", { type: "publishing_job", id: job.id });
+    if (job.status === "queued") triggerImmediatePublish("retry");
     res.json({ success: true, data: job });
   } catch (e) { next(e); }
 });
@@ -155,15 +171,14 @@ publishingRoutes.patch("/jobs/:id/schedule", async (req, res, next) => {
 /** Calendar feed: everything scheduled or published in a window. */
 publishingRoutes.get("/calendar", async (req, res, next) => {
   try {
-    const from = String(req.query.from ?? new Date(Date.now() - 7 * 864e5).toISOString());
-    const to = String(req.query.to ?? new Date(Date.now() + 30 * 864e5).toISOString());
+    const from = String(req.query.from || new Date(Date.now() - 7 * 864e5).toISOString());
+    const to = String(req.query.to || new Date(Date.now() + 30 * 864e5).toISOString());
     const { data, error } = await supabaseAdmin
       .from("ac_publishing_jobs")
       .select("id, platform, status, scheduled_at, published_at, title, external_post_url, social_account_id, ac_clips(title)")
       .eq("user_id", req.user!.id)
-      .or(`scheduled_at.gte.${from},published_at.gte.${from}`)
-      .lte("scheduled_at", to)
-      .order("scheduled_at");
+      .or(`and(scheduled_at.gte.${from},scheduled_at.lte.${to}),and(published_at.gte.${from},published_at.lte.${to})`)
+      .order("scheduled_at", { ascending: true, nullsFirst: false });
     if (error) throw serverError(error.message);
     res.json({ success: true, data: data ?? [] });
   } catch (e) { next(e); }

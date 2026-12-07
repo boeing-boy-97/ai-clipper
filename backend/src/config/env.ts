@@ -147,6 +147,13 @@ export const env = {
   //   openssl rand -base64 32
   credentialEncryptionKey: encryptionKey(),
   publisherLeaseSeconds: num("PUBLISHER_LEASE_SECONDS", 300),
+  // Allow the API process to execute YouTube/Instagram uploads via atomic lease-fenced ticks
+  // when a user approves a post or when an automation hands off with auto_publish=true.
+  // Safe alongside the standalone Python publisher container because both fence on `locked_by`.
+  inProcessPublisher: (process.env.IN_PROCESS_PUBLISHER ?? "true").toLowerCase() !== "false",
+  internalSchedulerEnabled:
+    isProd && (process.env.INTERNAL_SCHEDULER_ENABLED ?? "true").toLowerCase() !== "false",
+  schedulerPollSeconds: Math.max(15, num("SCHEDULER_POLL_SECONDS", 60)),
   youtubeOauth: {
     clientId: process.env.YOUTUBE_CLIENT_ID ?? "",
     clientSecret: process.env.YOUTUBE_CLIENT_SECRET ?? "",

@@ -17,6 +17,8 @@ class Config:
     supabase_service_role_key: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
     credential_encryption_key: str = os.getenv("CREDENTIAL_ENCRYPTION_KEY", "")
     worker_token: str = os.getenv("WORKER_TOKEN", "")
+    api_internal_url: str = os.getenv("API_INTERNAL_URL", "")
+    automation_tick_seconds: float = float(os.getenv("AUTOMATION_TICK_SECONDS", "60"))
     worker_id: str = os.getenv("PUBLISHER_ID", f"publisher-{os.getpid()}")
     poll_seconds: float = float(os.getenv("PUBLISHER_POLL_SECONDS", "15"))
     max_per_tick: int = int(os.getenv("PUBLISHER_MAX_PER_TICK", "3"))

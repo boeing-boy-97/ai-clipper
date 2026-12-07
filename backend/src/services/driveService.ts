@@ -64,7 +64,7 @@ export async function fetchDriveMetadata(url: string, userId: string): Promise<{
   if (!fileId) throw badRequest("That does not look like a Google Drive file link");
   const { token } = await resolveDriveToken(userId);
 
-  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
+  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (res.status === 401 || res.status === 403) {

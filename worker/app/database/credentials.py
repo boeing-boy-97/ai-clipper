@@ -51,9 +51,12 @@ def _encrypt(plaintext: str) -> str:
 
     raw = CONFIG.credential_encryption_key or os.getenv("CREDENTIAL_ENCRYPTION_KEY_V1", "")
     key = base64.b64decode(raw)
+    if len(key) != 32:
+        raise RuntimeError(f"Encryption key must be 32 bytes (got {len(key)})")
     iv = os.urandom(12)
-    ct_tag = AESGCM(key).encrypt(iv, plaintext.encode("utf-8"), None)
-    tag, ct = ct_tag[:16], ct_tag[16:]
+    blob = AESGCM(key).encrypt(iv, plaintext.encode("utf-8"), None)
+    # cryptography's AESGCM.encrypt returns ciphertext || 16-byte authentication tag.
+    ct, tag = blob[:-16], blob[-16:]
     return "v1:{}:{}:{}".format(
         base64.b64encode(iv).decode(),
         base64.b64encode(tag).decode(),
@@ -244,7 +247,7 @@ def _expires_at(seconds: int) -> str:
 
 
 def _drive_oauth_app_config() -> dict | None:
-    """Read the platform_owner google_drive OAuth app config from Supabase.
+    """Read the platform_owner google_drive OAuth app config from Supabase or env.
 
     The client secret is stored encrypted with the same envelope as AI
     credentials; decrypt it with the worker's credential encryption key.
@@ -253,14 +256,21 @@ def _drive_oauth_app_config() -> dict | None:
         "ac_oauth_app_configs",
         {"provider": "eq.google_drive", "enabled": "eq.true", "limit": "1"},
     )
-    if not rows:
-        return None
-    row = rows[0]
-    secret = _decrypt(row["encrypted_client_secret"])
-    if not secret:
-        return None
-    return {
-        "client_id": row["client_id"],
-        "client_secret": secret,
-        "redirect_uri": row.get("redirect_uri") or "",
-    }
+    if rows:
+        row = rows[0]
+        secret = _decrypt(row["encrypted_client_secret"])
+        if secret:
+            return {
+                "client_id": row["client_id"],
+                "client_secret": secret,
+                "redirect_uri": row.get("redirect_uri") or "",
+            }
+    client_id = os.getenv("GOOGLE_DRIVE_CLIENT_ID", "").strip()
+    client_secret = os.getenv("GOOGLE_DRIVE_CLIENT_SECRET", "").strip()
+    if client_id and client_secret:
+        return {
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "redirect_uri": os.getenv("GOOGLE_DRIVE_REDIRECT_URI", "").strip(),
+        }
+    return None

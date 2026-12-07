@@ -156,6 +156,15 @@ def _fail(job: dict, code: str | None, message: str | None, attempt_id: str | No
     })
     if not updated:
         log.warning("job %s: lease lost before the failure could be recorded (%s)", job["id"], code)
+    if code == "token_invalid" and job.get("social_account_id"):
+        try:
+            db.update(
+                "ac_social_accounts",
+                {"id": f"eq.{job['social_account_id']}"},
+                {"status": "needs_reconnect", "last_error": (message or "Platform rejected the token")[:400]},
+            )
+        except Exception:  # noqa: BLE001
+            log.warning("could not mark social account %s as needs_reconnect", job.get("social_account_id"))
     _attempt_end(attempt_id, "retryable" if status == "queued" else "failed",
                  error_code=code, error_message=message)
     db.insert("ac_notifications", {
@@ -201,9 +210,10 @@ def publish_one(job: dict) -> dict:
     clip = clips[0]
 
     hashtags = normalise_hashtags(job.get("hashtags") or [], job["platform"])
-    description = build_description(job.get("description") or job.get("caption") or "", hashtags, job["platform"])
+    raw_body = (job.get("description") or job.get("caption") or "").strip() or (job.get("title") or clip.get("title") or "").strip()
+    description = build_description(raw_body, hashtags, job["platform"])
     problems = validate_metadata(job["platform"], {
-        "title": job.get("title"), "description": description, "tags": job.get("tags") or [],
+        "title": job.get("title") or clip.get("title"), "description": description, "tags": job.get("tags") or [],
     })
     if problems:
         _fail(job, "invalid_metadata", "; ".join(problems), attempt_id)
@@ -220,7 +230,7 @@ def publish_one(job: dict) -> dict:
     ctx = PublishContext(
         access_token=token,
         account_id=account["external_account_id"],
-        title=job.get("title") or "Clip",
+        title=job.get("title") or clip.get("title") or "Clip",
         description=description,
         caption=job.get("caption") or description,
         hashtags=hashtags,
@@ -229,19 +239,27 @@ def publish_one(job: dict) -> dict:
         category_id=job.get("category_id") or "22",
     )
 
-    # YouTube: download then resumable upload. Instagram: signed URL only.
-    if adapter.requires_public_url:
-        ctx.video_url = storage.signed_url(clip["object_key"], expires_in=3600)
-    else:
-        local = CONFIG.temp_dir / f"{job['id']}.mp4"
-        try:
-            storage.download(clip["object_key"], local)
-            ctx.video_path = str(local)
-        except Exception as exc:  # noqa: BLE001
-            _fail(job, "storage_error", f"Could not fetch the clip: {exc}", attempt_id)
-            return {"error": "storage_error"}
+    local_file: Path | None = None
+    try:
+        # YouTube: download then resumable upload. Instagram: signed URL only.
+        if adapter.requires_public_url:
+            ctx.video_url = storage.signed_url(clip["object_key"], expires_in=3600)
+        else:
+            local_file = CONFIG.temp_dir / f"{job['id']}.mp4"
+            try:
+                storage.download(clip["object_key"], local_file)
+                ctx.video_path = str(local_file)
+            except Exception as exc:  # noqa: BLE001
+                _fail(job, "storage_error", f"Could not fetch the clip: {exc}", attempt_id)
+                return {"error": "storage_error"}
 
-    result = adapter.publish(ctx)
+        result = adapter.publish(ctx)
+    finally:
+        if local_file is not None:
+            try:
+                local_file.unlink(missing_ok=True)
+            except Exception:  # noqa: BLE001
+                pass
 
     if result.ok and result.pending and not result.external_post_id:
         _fenced_update(job, {
@@ -295,10 +313,6 @@ def publish_one(job: dict) -> dict:
         "dedupe_key": f"job:{job['id']}:published",
         "job_id": job["id"],
     })
-    try:
-        (CONFIG.temp_dir / f"{job['id']}.mp4").unlink(missing_ok=True)
-    except Exception:  # noqa: BLE001
-        pass
     log.info("published job %s on %s", job["id"], job["platform"])
     return {"published": result.external_post_url}
 
@@ -347,6 +361,22 @@ def tick() -> dict:
     return {"recovered": recovered, "released": released, "claimed": len(jobs), "results": results}
 
 
+def _trigger_automation_tick() -> None:
+    """Best-effort scheduler ping so scheduled automations start even without an external cron."""
+    if not CONFIG.api_internal_url or not CONFIG.worker_token:
+        return
+    url = f"{CONFIG.api_internal_url.rstrip('/')}/api/v1/automation/tick"
+    try:
+        import httpx
+
+        with httpx.Client(timeout=20.0) as client:
+            r = client.post(url, headers={"x-worker-token": CONFIG.worker_token}, json={"limit": 5})
+        if r.status_code >= 400:
+            log.warning("automation tick -> %s %s", r.status_code, r.text[:200])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("automation tick failed: %s", exc)
+
+
 def run_forever() -> None:
     def _handler(signum, _frame):
         log.info("signal %s — stopping after the current job", signum)
@@ -359,11 +389,16 @@ def run_forever() -> None:
             pass
 
     log.info("publisher %s online (poll=%.0fs)", CONFIG.worker_id, CONFIG.poll_seconds)
+    last_auto_tick = 0.0
     while not _stop.is_set():
         try:
             outcome = tick()
             if outcome["claimed"] or outcome["released"] or outcome["recovered"]:
                 log.info("tick: %s", outcome)
+            now = time.monotonic()
+            if CONFIG.api_internal_url and CONFIG.worker_token and (now - last_auto_tick) >= CONFIG.automation_tick_seconds:
+                last_auto_tick = now
+                _trigger_automation_tick()
         except Exception:  # noqa: BLE001
             log.exception("publisher tick failed")
         _stop.wait(CONFIG.poll_seconds)

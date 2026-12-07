@@ -183,3 +183,36 @@ def test_fenced_update_fails_closed_without_an_owner():
     finally:
         w.db = original  # type: ignore[assignment]
     assert rows == [], "an ownerless row must not report success"
+
+
+def test_youtube_merge_hashtags_does_not_duplicate():
+    from app.adapters.youtube import _merge_hashtags
+
+    merged = _merge_hashtags("Great moment\n\n#Shorts", ["#shorts", "#AI"], 4900)
+    assert merged == "Great moment\n\n#Shorts\n\n#AI"
+
+
+def test_yt_forbidden_is_fatal_and_rate_limited_is_retryable():
+    assert classify("yt_forbidden") == "fatal"
+    assert classify("rate_limited") == "retryable"
+
+
+def test_oauth_app_credentials_prefers_db_over_env():
+    from app import tokens as tok
+
+    enc_secret, _ = encrypt_secret("db-client-secret")
+
+    class FakeDb:
+        def select(self, table, params):
+            assert table == "ac_oauth_app_configs"
+            return [{"client_id": "db-client-id", "encrypted_client_secret": enc_secret}]
+
+    original_db = tok.db
+    tok.db = FakeDb()  # type: ignore[assignment]
+    try:
+        cid, sec = tok._oauth_app_credentials("youtube")
+    finally:
+        tok.db = original_db  # type: ignore[assignment]
+    assert cid == "db-client-id"
+    assert sec == "db-client-secret"
+

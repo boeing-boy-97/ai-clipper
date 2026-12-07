@@ -200,15 +200,21 @@ export default function Publishing() {
                   <div className="publish-row__actions">
                     {job.status === "pending_approval" && (
                       <>
-                        <Button size="sm" variant="primary" disabled={busy === job.id}
-                          onClick={() => act(job.id, () => publishingApi.approve(job.id))}>
-                          Approve & publish
+                        <Button size="sm" variant="primary" disabled={busy === job.id} loading={busy === job.id}
+                          onClick={() => act(job.id, () => publishingApi.publishNow(job.id))}>
+                          Approve &amp; upload
                         </Button>
                         <Button size="sm" onClick={() => {
                           setScheduleFor(job);
                           setScheduleAt(new Date(Date.now() + 3_600_000).toISOString().slice(0, 16));
                         }}>Schedule…</Button>
                       </>
+                    )}
+                    {job.status === "queued" && (
+                      <Button size="sm" variant="primary" disabled={busy === job.id} loading={busy === job.id}
+                        onClick={() => act(job.id, () => publishingApi.publishNow(job.id))}>
+                        Upload now
+                      </Button>
                     )}
                     {["failed", "needs_attention"].includes(job.status) && (
                       <Button size="sm" variant="primary" disabled={busy === job.id}
@@ -219,7 +225,9 @@ export default function Publishing() {
                         onClick={() => act(job.id, () => publishingApi.cancel(job.id))}>Cancel</Button>
                     )}
                     {job.external_post_url && (
-                      <a className="publish-row__link" href={job.external_post_url} target="_blank" rel="noreferrer">View post →</a>
+                      <a className="publish-row__link" href={job.external_post_url} target="_blank" rel="noreferrer">
+                        {job.platform === "youtube" ? "View Short →" : "View post →"}
+                      </a>
                     )}
                   </div>
                 </li>

@@ -32,6 +32,26 @@ def _save_tokens(account_id: str, access: str, refresh: str | None, expires_in: 
     db.update("ac_oauth_tokens", {"social_account_id": f"eq.{account_id}"}, row)
 
 
+def _oauth_app_credentials(platform: str) -> tuple[str, str]:
+    """Read OAuth client credentials from ac_oauth_app_configs first, then fall back to env."""
+    try:
+        rows = db.select(
+            "ac_oauth_app_configs",
+            {"provider": f"eq.{platform}", "enabled": "eq.true", "limit": "1"},
+        )
+        if rows:
+            cid = (rows[0].get("client_id") or "").strip()
+            enc = rows[0].get("encrypted_client_secret") or ""
+            if cid and enc:
+                return cid, decrypt_secret(enc)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("could not load %s OAuth app config from DB, falling back to env: %s", platform, exc)
+
+    if platform == "youtube":
+        return CONFIG.youtube_client_id, CONFIG.youtube_client_secret
+    return CONFIG.meta_app_id, CONFIG.meta_app_secret
+
+
 def get_access_token(account_id: str) -> str:
     rows = db.select("ac_oauth_tokens", {"social_account_id": f"eq.{account_id}"})
     if not rows:
@@ -53,13 +73,17 @@ def get_access_token(account_id: str) -> str:
 
     refresh = decrypt_secret(row["encrypted_refresh_token"])
     account = db.select("ac_social_accounts", {"id": f"eq.{account_id}"})[0]
+    platform = account["platform"]
+    client_id, client_secret = _oauth_app_credentials(platform)
+    if not client_id or not client_secret:
+        raise RuntimeError(f"OAuth app credentials are not configured for {platform}")
 
-    if account["platform"] == "youtube":
+    if platform == "youtube":
         with httpx.Client(timeout=30.0) as client:
             r = client.post("https://oauth2.googleapis.com/token", data={
                 "refresh_token": refresh,
-                "client_id": CONFIG.youtube_client_id,
-                "client_secret": CONFIG.youtube_client_secret,
+                "client_id": client_id,
+                "client_secret": client_secret,
                 "grant_type": "refresh_token",
             })
         if r.status_code >= 400:
@@ -75,8 +99,8 @@ def get_access_token(account_id: str) -> str:
             "https://graph.facebook.com/v21.0/oauth/access_token",
             params={
                 "grant_type": "fb_exchange_token",
-                "client_id": CONFIG.meta_app_id,
-                "client_secret": CONFIG.meta_app_secret,
+                "client_id": client_id,
+                "client_secret": client_secret,
                 "fb_exchange_token": refresh,
             },
         )

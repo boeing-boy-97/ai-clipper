@@ -7,7 +7,7 @@ RETRYABLE_CODES = {
     "ig_container_failed", "ig_publish_failed", "storage_error", "rate_limited",
 }
 FATAL_CODES = {
-    "no_media", "no_media_url", "token_invalid", "ig_media_rejected",
+    "no_media", "no_media_url", "token_invalid", "yt_forbidden", "ig_media_rejected",
     "invalid_metadata", "account_not_connected", "clip_not_ready", "unsupported_platform",
 }
 

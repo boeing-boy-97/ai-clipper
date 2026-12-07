@@ -3,6 +3,7 @@ import { badRequest, conflict, forbidden, notFound, serverError } from "../utils
 import { logger } from "../utils/logger.js";
 import { createProcessJob } from "./jobService.js";
 import { createPublishingJobs } from "./publishingService.js";
+import { triggerImmediatePublish } from "./publisherService.js";
 import { notify } from "./notificationService.js";
 
 /**
@@ -31,7 +32,7 @@ export type WorkflowInput = {
   targetAccountIds?: string[];
   mode?: AutomationMode;
   enabled?: boolean;
-  schedule?: { timezone?: string; maxPerDay?: number; minIntervalMinutes?: number } | null;
+  schedule?: { intervalMinutes?: number; timezone?: string; maxPerDay?: number; minIntervalMinutes?: number } | null;
 };
 
 /**
@@ -53,12 +54,17 @@ export type ScheduleSettings = {
 const MIN_INTERVAL_MINUTES = 15;
 
 /** Earliest instant the scheduler may start this workflow again. NULL ⇒ never scheduled. */
-function computeNextRun(schedule: Record<string, unknown>, from = new Date()): string | null {
+export function computeNextRun(schedule: Record<string, unknown>, from = new Date()): string | null {
   const raw = schedule as ScheduleSettings;
   const interval = Number(raw.intervalMinutes ?? 0);
   if (!Number.isFinite(interval) || interval <= 0) return null;
-  const effective = Math.max(MIN_INTERVAL_MINUTES, Math.min(interval, Number(raw.minIntervalMinutes ?? 0) || interval) || interval);
-  return new Date(from.getTime() + Math.max(MIN_INTERVAL_MINUTES, effective) * 60_000).toISOString();
+  const minFloor = Number(raw.minIntervalMinutes ?? 0);
+  const effective = Math.max(
+    MIN_INTERVAL_MINUTES,
+    interval,
+    Number.isFinite(minFloor) && minFloor > 0 ? minFloor : 0,
+  );
+  return new Date(from.getTime() + effective * 60_000).toISOString();
 }
 
 const MODE_TO_FLAGS: Record<AutomationMode, { autoApprove: boolean; autoPublish: boolean }> = {
@@ -88,6 +94,9 @@ async function assertAccounts(userId: string, accountIds: string[]): Promise<voi
     const account = found.get(id);
     // Do not distinguish "does not exist" from "belongs to someone else".
     if (!account || account.user_id !== userId) throw notFound("Social account not found");
+    if (account.platform === "google_drive") {
+      throw badRequest("Google Drive is a source-import connection and cannot be used as a publishing destination");
+    }
     if (account.status !== "connected") {
       throw conflict(`${account.platform} account is ${account.status} — reconnect it first`);
     }
@@ -459,7 +468,7 @@ export async function handOffRunToPublishing(runId: string): Promise<{
   queued: number; reason?: string; jobIds?: string[];
 }> {
   const { data: run, error } = await supabaseAdmin
-    .from("ac_workflow_runs").select("id, status, workflow_id, project_id").eq("id", runId).maybeSingle();
+    .from("ac_workflow_runs").select("id, status, workflow_id, project_id, job_id").eq("id", runId).maybeSingle();
   if (error) throw serverError(error.message);
   if (!run) throw notFound("Run not found");
   if (run.status !== "completed" && run.status !== "running") {
@@ -468,38 +477,71 @@ export async function handOffRunToPublishing(runId: string): Promise<{
 
   const { data: wf } = await supabaseAdmin
     .from("ac_automation_workflows")
-    .select("id, user_id, auto_approve, auto_publish, target_account_ids")
+    .select("id, user_id, auto_approve, auto_publish, target_account_ids, settings")
     .eq("id", run.workflow_id).maybeSingle();
   if (!wf) return { queued: 0, reason: "workflow deleted" };
-  if (!wf.auto_approve) return { queued: 0, reason: "workflow requires manual approval" };
 
   const targets = (wf.target_account_ids as string[] | null) ?? [];
-  if (!targets.length) return { queued: 0, reason: "no target accounts" };
+  if (!targets.length) {
+    return { queued: 0, reason: wf.auto_approve ? "no target accounts" : "workflow requires manual approval" };
+  }
 
-  // Only clips that actually rendered. A clip that failed validation must never reach publishing.
-  const { data: clips } = await supabaseAdmin
+  // Only clips that actually rendered. Scope to this run's job_id when present so re-runs on the
+  // same project never re-queue old clips from previous runs.
+  let clipQuery = supabaseAdmin
     .from("ac_clips").select("id, status, object_key")
     .eq("project_id", run.project_id).eq("status", "completed").not("object_key", "is", null)
     .order("score", { ascending: false }).limit(10);
+  if (run.job_id) {
+    clipQuery = clipQuery.eq("job_id", run.job_id);
+  }
+  const { data: clips } = await clipQuery;
   if (!clips?.length) return { queued: 0, reason: "no rendered clips" };
 
-  // `when: "now"` still lands in pending_approval unless auto_publish is set, because
-  // createPublishingJobs creates pending_approval jobs and approves them separately.
+  const wfSettings = (wf.settings as Record<string, unknown> | null) ?? {};
+  const rawPrivacy = wfSettings.privacy;
+  const privacy: "private" | "unlisted" | "public" =
+    rawPrivacy === "public" || rawPrivacy === "unlisted" || rawPrivacy === "private"
+      ? rawPrivacy
+      : "private";
+  const rawHashtags = Array.isArray(wfSettings.default_hashtags)
+    ? wfSettings.default_hashtags.filter((h): h is string => typeof h === "string" && h.trim().length > 0)
+    : undefined;
+
+  // `when: "now"` always creates `pending_approval` rows first.
+  // - manual / bulk modes stop here so a human reviews & approves in /publishing.
+  // - auto mode approves immediately (using the explicit consent recorded on the workflow)
+  //   and kicks off a non-blocking lease-fenced publish tick.
   const jobs = await createPublishingJobs({
     userId: wf.user_id as string,
     clipIds: clips.map((c) => c.id as string),
     socialAccountIds: targets,
     when: "now",
+    privacy,
+    metadata: rawHashtags?.length ? { hashtags: rawHashtags } : undefined,
   });
 
   const ids = jobs.map((j) => String(j.id));
-  if (wf.auto_publish) {
+  if (wf.auto_publish && ids.length > 0) {
     // Consent for unattended publishing was recorded on the workflow; approving here is the
     // execution of that consent, not a new one.
     const { approveJob } = await import("./publishingService.js");
     for (const id of ids) {
       await approveJob(id, wf.user_id as string);
     }
+    triggerImmediatePublish(`workflow:${wf.id.slice(0, 8)}`);
   }
-  return { queued: ids.length, jobIds: ids };
+
+  if (ids.length > 0) {
+    await supabaseAdmin
+      .from("ac_workflow_runs")
+      .update({ checkpoint: "PUBLISHING_QUEUED" })
+      .eq("id", runId);
+  }
+
+  return {
+    queued: ids.length,
+    jobIds: ids,
+    reason: wf.auto_publish ? undefined : "awaiting_manual_approval",
+  };
 }

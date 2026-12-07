@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { integrationsApi, type ProviderInfo, type Credential } from "../../services/integrations";
+import { Link } from "react-router-dom";
+import { integrationsApi, type PipelineStatus, type ProviderInfo, type Credential } from "../../services/integrations";
 import { DEMO } from "../../services/api";
 import { Card } from "../../components/layout/Card";
 import { Button } from "../../components/forms/Button";
 import { Field } from "../../components/forms/Field";
-import { StatusBadge } from "../../components/feedback/StatusBadge";
+import { Badge, StatusBadge } from "../../components/feedback/StatusBadge";
 import { ErrorState, InlineError, InlineNote, LoadingBlock } from "../../components/feedback/States";
 import "./ApiIntegrations.css";
 
@@ -12,6 +13,7 @@ type Data = { role: string; byok_allowed: boolean; providers: ProviderInfo[] };
 
 export default function ApiIntegrations() {
   const [data, setData] = useState<Data | null>(null);
+  const [status, setStatus] = useState<PipelineStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -20,8 +22,16 @@ export default function ApiIntegrations() {
   const [touched, setTouched] = useState<Record<string, boolean>>({});
 
   async function load() {
-    if (DEMO) { setData({ role: "user", byok_allowed: false, providers: [] }); setErr(null); setLoading(false); return; }
-    try { setData(await integrationsApi.providers()); setErr(null); }
+    if (DEMO) { setData({ role: "user", byok_allowed: false, providers: [] }); setStatus(null); setErr(null); setLoading(false); return; }
+    try {
+      const [prov, st] = await Promise.all([
+        integrationsApi.providers(),
+        integrationsApi.status().catch(() => null),
+      ]);
+      setData(prov);
+      setStatus(st);
+      setErr(null);
+    }
     catch (e) { setErr(e instanceof Error ? e.message : "Could not load integrations"); }
     finally { setLoading(false); }
   }
@@ -103,6 +113,84 @@ export default function ApiIntegrations() {
         ) : !data ? <ErrorState message={err ?? "Could not load integrations"} action={<Button onClick={load}>Try again</Button>} />
         : (
           <>
+            {status && (
+              <Card
+                className="mb-4"
+                title="End-to-end pipeline checklist"
+                description="Live configuration checks returned by the backend API (no secrets exposed)."
+              >
+                <ol className="priority">
+                  <li>
+                    <span className="priority__n">1</span>
+                    <span>
+                      <strong>Storage:</strong> <code className="mono">{status.storage_driver}</code> ({status.storage_bucket}){" "}
+                      <Badge tone="success">configured</Badge>
+                    </span>
+                  </li>
+                  <li>
+                    <span className="priority__n">2</span>
+                    <span>
+                      <strong>AI Transcription (Groq or OpenAI):</strong>{" "}
+                      <Badge tone={status.ai.groq || status.ai.openai ? "success" : "danger"}>
+                        {status.ai.groq ? "Groq ready" : status.ai.openai ? "OpenAI ready" : "missing key"}
+                      </Badge>
+                    </span>
+                  </li>
+                  <li>
+                    <span className="priority__n">3</span>
+                    <span>
+                      <strong>AI Moment Detection &amp; Copy (Gemini):</strong>{" "}
+                      <Badge tone={status.ai.gemini ? "success" : "warning"}>
+                        {status.ai.gemini ? "Gemini ready" : "missing (heuristic fallback)"}
+                      </Badge>
+                    </span>
+                  </li>
+                  <li>
+                    <span className="priority__n">4</span>
+                    <span>
+                      <strong>YouTube URL Import:</strong>{" "}
+                      <Badge tone={status.youtube_download_enabled ? "success" : "warning"}>
+                        {status.youtube_download_enabled ? "enabled" : "disabled (set YOUTUBE_DOWNLOAD_ENABLED=true)"}
+                      </Badge>
+                    </span>
+                  </li>
+                  <li>
+                    <span className="priority__n">5</span>
+                    <span>
+                      <strong>YouTube OAuth App:</strong>{" "}
+                      <Badge tone={status.oauth.youtube ? "success" : "danger"}>
+                        {status.oauth.youtube ? "configured" : "missing — add in Owner panel or Render env"}
+                      </Badge>{" "}
+                      {isOwner && !status.oauth.youtube && <Link to="/owner">Configure →</Link>}
+                    </span>
+                  </li>
+                  <li>
+                    <span className="priority__n">6</span>
+                    <span>
+                      <strong>Connected YouTube channel:</strong>{" "}
+                      <Badge tone={status.connected_accounts.youtube > 0 ? "success" : "neutral"}>
+                        {status.connected_accounts.youtube > 0
+                          ? `${status.connected_accounts.youtube} connected`
+                          : "none yet"}
+                      </Badge>{" "}
+                      <Link to="/social-accounts">Manage →</Link>
+                    </span>
+                  </li>
+                  <li>
+                    <span className="priority__n">7</span>
+                    <span>
+                      <strong>FFmpeg Media Worker:</strong>{" "}
+                      <Badge tone={status.worker.seen ? "success" : "warning"}>
+                        {status.worker.seen
+                          ? `last heartbeat ${new Date(status.worker.last_heartbeat_at!).toLocaleString()}`
+                          : "no heartbeat yet — deploy worker/ container"}
+                      </Badge>
+                    </span>
+                  </li>
+                </ol>
+              </Card>
+            )}
+
             <Card className="mb-4" title="Credential priority" description="How the pipeline picks a provider key for each job.">
               <ol className="priority">
                 <li><span className="priority__n">1</span> A verified key the user added themselves (BYOK), if enabled for the workspace.</li>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { publishingApi, socialApi, type SocialAccount } from "../services/integrations";
+import { Link } from "react-router-dom";
+import { publishingApi, socialApi, type PublishingJob, type SocialAccount } from "../services/integrations";
 import type { Clip } from "../types";
 import { Modal } from "./modals/Modal";
 import { Button } from "./forms/Button";
@@ -26,23 +27,29 @@ export function PublishDialog({ clip, onClose, onCreated }: {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<number | null>(null);
+  const [createdJobs, setCreatedJobs] = useState<PublishingJob[] | null>(null);
+  const [uploadNow, setUploadNow] = useState(false);
+  const [publishedUrls, setPublishedUrls] = useState<string[]>([]);
   const [suggesting, setSuggesting] = useState(false);
   const [suggestError, setSuggestError] = useState<string | null>(null);
   const [suggestNote, setSuggestNote] = useState<string | null>(null);
   const [usedAI, setUsedAI] = useState<boolean | null>(null);
-  const [platforms, setPlatforms] = useState<("youtube" | "instagram" | "tiktok")[]>(["youtube", "instagram"]);
 
   useEffect(() => {
     socialApi.list()
       .then((list) => {
-        const usable = list.filter((a) => a.status === "connected" && a.publishing_enabled);
+        const usable = list.filter(
+          (a) => a.platform !== "google_drive" && a.status === "connected" && a.publishing_enabled,
+        );
         setAccounts(usable);
         setSelected(usable.map((a) => a.id));
+        if (clip.aspect_ratio === "9:16" && usable.some((a) => a.platform === "youtube")) {
+          setHashtags((prev) => (prev.trim() ? prev : "#Shorts"));
+        }
       })
       .catch((e) => setErr(e instanceof Error ? e.message : "Could not load accounts"))
       .finally(() => setLoading(false));
-  }, []);
+  }, [clip.aspect_ratio]);
 
   /** Ask the backend for platform-shaped copy for the accounts actually selected. */
   async function suggest(regenerate = false) {
@@ -53,7 +60,6 @@ export function PublishDialog({ clip, onClose, onCreated }: {
       ));
       const targets = wanted.filter((p) => ["youtube", "instagram", "tiktok"].includes(p));
       const r = await publishingApi.suggestMetadata(clip.id, targets.length ? targets : ["youtube", "instagram"], regenerate);
-      setPlatforms(targets.length ? targets : ["youtube", "instagram"]);
       setUsedAI(r.source === "ai");
       setSuggestNote(
         r.source === "ai"
@@ -64,6 +70,9 @@ export function PublishDialog({ clip, onClose, onCreated }: {
       const t = r.youtube?.title ?? r.instagram?.caption ?? r.tiktok?.caption ?? title;
       const c = r.youtube?.description || r.instagram?.caption || r.tiktok?.caption || caption;
       const tags = [...(r.youtube?.hashtags ?? []), ...(r.instagram?.hashtags ?? []), ...(r.tiktok?.hashtags ?? [])];
+      if (clip.aspect_ratio === "9:16" && targets.includes("youtube") && !tags.some((x) => x.toLowerCase() === "#shorts")) {
+        tags.push("#Shorts");
+      }
       setTitle(t.slice(0, 100));
       setCaption(c.slice(0, 2200));
       setHashtags(Array.from(new Set(tags)).join(" "));
@@ -74,10 +83,14 @@ export function PublishDialog({ clip, onClose, onCreated }: {
 
   const scheduleInvalid = when === "schedule" && !scheduledAt;
   const canSubmit = selected.length > 0 && !busy && !scheduleInvalid && title.trim().length > 0;
+  const selectedPlatforms = accounts.filter((a) => selected.includes(a.id)).map((a) => a.platform);
+  const includesYoutube = selectedPlatforms.includes("youtube");
 
   async function submit() {
     setBusy(true); setErr(null);
     try {
+      const cleanDescription = caption.trim() || title.trim();
+      const parsedHashtags = hashtags.split(/[\s,]+/).filter(Boolean);
       const jobs = await publishingApi.create({
         clip_ids: [clip.id],
         social_account_ids: selected,
@@ -85,44 +98,82 @@ export function PublishDialog({ clip, onClose, onCreated }: {
         scheduled_at: when === "schedule" ? new Date(scheduledAt).toISOString() : undefined,
         privacy,
         metadata: {
-          title,
-          caption,
-          description: platforms.includes("instagram") && !platforms.includes("youtube") ? "" : caption,
-          hashtags: hashtags.split(/[\s,]+/).filter(Boolean),
+          title: title.trim(),
+          caption: cleanDescription,
+          description: cleanDescription,
+          hashtags: parsedHashtags,
         },
       });
-      setDone(jobs.length);
+      const liveUrls: string[] = [];
+      if (when === "now" && uploadNow && jobs.length > 0) {
+        const errors: string[] = [];
+        for (const j of jobs) {
+          try {
+            const res = await publishingApi.publishNow(j.id);
+            if (res.job?.external_post_url) liveUrls.push(res.job.external_post_url);
+            else if (res.job?.last_error_message) errors.push(`${j.platform}: ${res.job.last_error_message}`);
+          } catch (e) {
+            errors.push(`${j.platform}: ${e instanceof Error ? e.message : "Upload queued"}`);
+          }
+        }
+        if (errors.length) setErr(errors.join(" · "));
+      }
+      setPublishedUrls(liveUrls);
+      setCreatedJobs(jobs);
       onCreated?.();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not create the publishing job");
     } finally { setBusy(false); }
   }
 
+  const done = createdJobs !== null ? createdJobs.length : null;
+
   return (
     <Modal
       open
       onClose={onClose}
-      title={done !== null ? "Publishing jobs created" : "Publish clip"}
+      title={done !== null ? (publishedUrls.length > 0 ? "Published!" : "Publishing jobs created") : "Publish clip"}
       description={done !== null ? undefined : clip.title}
       width={560}
       footer={done !== null ? (
-        <Button variant="primary" onClick={onClose}>Done</Button>
+        <>
+          <Link className="btn btn--secondary btn--md" to="/publishing" onClick={onClose}>Open queue</Link>
+          <Button variant="primary" onClick={onClose}>Done</Button>
+        </>
       ) : (
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" onClick={submit} disabled={!canSubmit} loading={busy}>
-            {busy ? "Creating…" : `Queue ${selected.length} post${selected.length === 1 ? "" : "s"}`}
+            {busy
+              ? (uploadNow && when === "now" ? "Uploading…" : "Creating…")
+              : (uploadNow && when === "now"
+                ? `Approve & upload ${selected.length} post${selected.length === 1 ? "" : "s"}`
+                : `Queue ${selected.length} post${selected.length === 1 ? "" : "s"}`)}
           </Button>
         </>
       )}
     >
       {done !== null ? (
         <div className="publish-done">
-          <Badge tone="success">Queued</Badge>
-          <p>
-            {done} publishing job{done === 1 ? "" : "s"} created. They are waiting in your
-            publishing queue for approval — nothing is posted automatically.
-          </p>
+          <Badge tone="success">{publishedUrls.length > 0 ? "Live" : "Queued"}</Badge>
+          {publishedUrls.length > 0 ? (
+            <div className="stack gap-2">
+              <p>Uploaded directly through the platform API:</p>
+              {publishedUrls.map((u) => (
+                <a key={u} href={u} target="_blank" rel="noreferrer" className="text-sm">{u} →</a>
+              ))}
+            </div>
+          ) : (
+            <p>
+              {done} publishing job{done === 1 ? "" : "s"} created.{" "}
+              {when === "schedule"
+                ? "Scheduled posts will publish automatically at the chosen time."
+                : uploadNow
+                  ? "Check the publishing queue for upload status or error details."
+                  : "They are waiting in your publishing queue for approval — nothing is posted automatically."}
+            </p>
+          )}
+          <InlineError>{err}</InlineError>
         </div>
       ) : (
         <div className="publish-form">
@@ -209,11 +260,21 @@ export function PublishDialog({ clip, onClose, onCreated }: {
             </Field>
           )}
 
+          {when === "now" && accounts.length > 0 && (
+            <label className="checkbox-row">
+              <input type="checkbox" checked={uploadNow} onChange={(e) => setUploadNow(e.target.checked)} />
+              <span>
+                Approve and upload immediately{includesYoutube && clip.aspect_ratio === "9:16" ? " as a YouTube Short" : ""} (skip waiting in the approval tab).
+              </span>
+            </label>
+          )}
+
           <InlineError>{err}</InlineError>
 
           <p className="hint">
-            You have the final say: jobs land in the queue as “pending approval”. Nothing is
-            posted until you approve it.
+            {uploadNow && when === "now"
+              ? "Your clip will be uploaded right away using the connected channel's official OAuth token."
+              : "You have the final say: jobs land in the queue as “pending approval”. Nothing is posted until you approve it."}
           </p>
         </div>
       )}
