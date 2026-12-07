@@ -1,26 +1,81 @@
+"""Top-level job execution wrapper with background lease heartbeat and safety net."""
 from __future__ import annotations
 
 import logging
+import threading
 import time
-import traceback
 
+from app.config import CONFIG
 from app.database.repository import repository
 from app.pipeline.orchestrator import run_job
 
 log = logging.getLogger(__name__)
 
 
-def handle(job: dict) -> dict:
-    started = time.time()
-    log.info("── job %s start (kind=%s, project=%s)", job["id"], job.get("kind"), job.get("project_id"))
+class _JobHeartbeatThread(threading.Thread):
+    """Keeps `ac_jobs.heartbeat_at` fresh during long downloads, transcriptions, or renders."""
+
+    def __init__(self, job_id: str, worker_id: str, interval_seconds: float) -> None:
+        super().__init__(name=f"hb-{job_id[:8]}", daemon=True)
+        self.job_id = job_id
+        self.worker_id = worker_id
+        self.interval_seconds = max(1.0, float(interval_seconds))
+        self._stop_event = threading.Event()
+        self.lease_lost = False
+
+    def stop(self) -> None:
+        self._stop_event.set()
+
+    def run(self) -> None:
+        while not self._stop_event.wait(self.interval_seconds):
+            try:
+                alive = repository.heartbeat_job(self.job_id, self.worker_id)
+                if not alive:
+                    self.lease_lost = True
+                    log.warning(
+                        "job heartbeat returned no matching row (cancelled or reclaimed) job_id=%s worker_id=%s",
+                        self.job_id,
+                        self.worker_id,
+                    )
+                    return
+            except Exception as exc:  # noqa: BLE001
+                log.warning("job heartbeat transient error job_id=%s: %s", self.job_id, exc)
+
+
+def handle_job(job: dict) -> None:
+    job_id = job["id"]
+    worker_id = job.get("locked_by") or CONFIG.worker_id
+    started = time.monotonic()
+    log.info(
+        "job started job_id=%s kind=%s project_id=%s attempt=%s/%s worker_id=%s",
+        job_id,
+        job.get("kind", "process"),
+        job.get("project_id"),
+        job.get("attempts"),
+        job.get("max_attempts"),
+        worker_id,
+    )
+
+    hb = _JobHeartbeatThread(job_id, worker_id, CONFIG.heartbeat_interval_seconds)
+    hb.start()
     try:
-        result = run_job(job)
-        log.info("── job %s finished in %.1fs: %s", job["id"], time.time() - started, result)
-        return result
-    except Exception:  # noqa: BLE001 — the pipeline already records failures; this is the last net
-        log.error("job %s crashed:\n%s", job.get("id"), traceback.format_exc())
+        run_job(job)
+        elapsed = time.monotonic() - started
+        log.info(
+            "job finished job_id=%s kind=%s elapsed=%.1fs",
+            job_id,
+            job.get("kind", "process"),
+            elapsed,
+        )
+    except Exception as exc:  # noqa: BLE001 — last-resort crash net
+        elapsed = time.monotonic() - started
+        log.exception("job failed unexpectedly job_id=%s elapsed=%.1fs", job_id, elapsed)
         try:
-            repository.fail_job(job, "internal_error", "Unexpected worker error")
-        except Exception:
-            log.exception("could not record failure for job %s", job.get("id"))
-        return {"error": "internal_error"}
+            status = repository.fail_job(job, "unexpected_error", str(exc))
+            if status == "failed" and job.get("project_id") and job.get("kind", "process") == "process":
+                repository.update_project(job["project_id"], {"status": "failed"})
+        except Exception:  # noqa: BLE001
+            log.exception("failed to record failure state for job %s", job_id)
+    finally:
+        hb.stop()
+        hb.join(timeout=2.0)

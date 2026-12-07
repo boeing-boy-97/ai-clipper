@@ -79,11 +79,12 @@ export function buildApp() {
   // any required dependency is unavailable, so traffic is not routed to a degraded
   // instance. The response contains only booleans and generic error text — no secrets.
   app.get("/api/ready", async (_req, res) => {
-    const { ready, checks } = await evaluateReadiness();
+    const { ready, checks, worker } = await evaluateReadiness();
     res.status(ready ? 200 : 503).json({
       success: ready,
       status: ready ? "ready" : "not_ready",
       checks,
+      worker,
       time: new Date().toISOString(),
     });
   });

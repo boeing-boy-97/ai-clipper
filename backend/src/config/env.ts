@@ -360,7 +360,8 @@ export const env = {
         : ""),
   },
 
-  redisUrl: process.env.REDIS_URL ?? "",
+  redisUrl: sanitizeEnvValue(process.env.REDIS_URL).value,
+  queueChannel: sanitizeEnvValue(process.env.QUEUE_CHANNEL).value || "ac:jobs:new",
   youtubeApiKey: process.env.YOUTUBE_API_KEY ?? "",
   // URL import is opt-in only: the default pipeline requires an authorized original file.
   youtubeDownloadEnabled: (process.env.YOUTUBE_DOWNLOAD_ENABLED ?? "false") === "true",

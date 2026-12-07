@@ -1,84 +1,150 @@
-"""Import a YouTube video the user has attested they have the rights to use.
-
-Legal note: downloading YouTube media is only appropriate for content you own or are
-licensed to process. The API requires `rights_confirmed: true` before a source row can
-be created (see backend/routes/source.routes.ts), and that attestation is auditable.
-Set YOUTUBE_DOWNLOAD_ENABLED=false to disable this path entirely.
-"""
+"""Authorised YouTube media importer (opt-in; requires YOUTUBE_DOWNLOAD_ENABLED=true)."""
 from __future__ import annotations
 
+import base64
 import logging
+import os
+import re
 from pathlib import Path
+from typing import Callable, Optional
 
 from app.config import CONFIG
 
 log = logging.getLogger(__name__)
 
+_YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
-class ImportError_(RuntimeError):
-    def __init__(self, message: str, retryable: bool = True) -> None:
+_FATAL_ERROR_MARKERS = (
+    "private video",
+    "members-only",
+    "join this channel",
+    "video unavailable",
+    "has been removed",
+    "copyright",
+    "sign in to confirm your age",
+    "not a valid url",
+    "incomplete youtube id",
+    "account associated with this video has been terminated",
+    "live event will begin",
+    "premieres in",
+    "unsupported url",
+    "this video is not available",
+)
+
+
+class ImportError_(Exception):
+    def __init__(self, message: str, retryable: bool = False) -> None:
         super().__init__(message)
         self.retryable = retryable
 
 
-def download_youtube(video_id: str, dest_dir: Path, *, on_progress=None) -> Path:
-    if not CONFIG.youtube_download_enabled:
-        raise ImportError_("YouTube import is disabled on this worker", retryable=False)
-    if not video_id:
-        raise ImportError_("Missing YouTube video id", retryable=False)
+def _prepare_cookie_file(dest_dir: Path) -> tuple[Optional[Path], bool]:
+    """Return `(cookie_path, should_delete)` when authorized creator cookies are configured."""
+    if CONFIG.youtube_cookies_file:
+        p = Path(CONFIG.youtube_cookies_file)
+        if p.is_file():
+            return p, False
+        log.warning("YOUTUBE_COOKIES_FILE is set but file does not exist")
+    if CONFIG.youtube_cookies_b64:
+        try:
+            raw = base64.b64decode(CONFIG.youtube_cookies_b64, validate=True)
+            cookie_path = dest_dir / ".yt-cookies.txt"
+            fd = os.open(cookie_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                os.write(fd, raw)
+            finally:
+                os.close(fd)
+            return cookie_path, True
+        except Exception:  # noqa: BLE001 — never log cookie bytes
+            raise ImportError_(
+                "YOUTUBE_COOKIES_B64 is not valid base64 — fix or remove the env var",
+                retryable=False,
+            )
+    return None, False
 
-    try:
-        from yt_dlp import YoutubeDL
-        from yt_dlp.utils import DownloadError
-    except ImportError as exc:  # pragma: no cover
-        raise ImportError_("yt-dlp is not installed in this worker image", retryable=False) from exc
+
+def download_youtube(
+    video_id: str,
+    dest_dir: Path,
+    on_progress: Optional[Callable[[float], None]] = None,
+) -> Path:
+    """Download a verified creator-owned/authorized YouTube video using yt-dlp."""
+    if not CONFIG.youtube_download_enabled:
+        raise ImportError_(
+            "YouTube download is disabled on the worker. Set YOUTUBE_DOWNLOAD_ENABLED=true "
+            "on ai-clipper-worker (matching ai-clipper-api), or upload the video file directly.",
+            retryable=False,
+        )
+
+    cleaned_id = (video_id or "").strip()
+    if not _YOUTUBE_ID_RE.match(cleaned_id):
+        raise ImportError_(
+            f"Invalid YouTube video ID {cleaned_id!r} — expected an 11-character video identifier.",
+            retryable=False,
+        )
+
+    import yt_dlp  # imported lazily so uploads never load yt-dlp
 
     dest_dir.mkdir(parents=True, exist_ok=True)
-    out_tmpl = str(dest_dir / "%(id)s.%(ext)s")
+    template = str(dest_dir / "source.%(ext)s")
+    max_h = CONFIG.youtube_max_height
+    url = f"https://www.youtube.com/watch?v={cleaned_id}"
 
     def hook(d: dict) -> None:
         if d.get("status") == "downloading" and on_progress:
             total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
             done = d.get("downloaded_bytes") or 0
-            if total:
-                on_progress(min(0.99, done / total))
+            if total > 0:
+                on_progress(min(1.0, done / total))
 
-    opts = {
-        "format": (
-            f"bestvideo[height<={CONFIG.youtube_max_height}][ext=mp4]+bestaudio[ext=m4a]/"
-            f"best[height<={CONFIG.youtube_max_height}][ext=mp4]/best"
-        ),
+    cookie_path, delete_cookie = _prepare_cookie_file(dest_dir)
+    opts: dict = {
+        "format": f"bv*[height<={max_h}][ext=mp4]+ba[ext=m4a]/b[height<={max_h}][ext=mp4]/bv*[height<={max_h}]+ba/b",
         "merge_output_format": "mp4",
-        "outtmpl": out_tmpl,
+        "outtmpl": template,
+        "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
-        "noplaylist": True,
         "retries": 3,
         "fragment_retries": 3,
         "socket_timeout": 30,
         "progress_hooks": [hook],
-        "restrictfilenames": True,
+        "max_filesize": CONFIG.max_video_size_mb * 1024 * 1024,
     }
+    if cookie_path is not None:
+        opts["cookiefile"] = str(cookie_path)
 
-    url = f"https://www.youtube.com/watch?v={video_id}"
+    log.info("downloading authorized YouTube video id=%s max_height=%d cookies=%s", cleaned_id, max_h, bool(cookie_path))
     try:
-        with YoutubeDL(opts) as ydl:
+        with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=True)
-            path = Path(ydl.prepare_filename(info))
-            if path.suffix != ".mp4":
-                mp4 = path.with_suffix(".mp4")
-                if mp4.exists():
-                    path = mp4
-    except DownloadError as exc:
+            if not info:
+                raise ImportError_("YouTube returned no stream metadata for this video.", retryable=False)
+            filename = ydl.prepare_filename(info)
+            mp4 = Path(filename).with_suffix(".mp4")
+            result = mp4 if mp4.exists() else Path(filename)
+            if not result.exists() or result.stat().st_size == 0:
+                raise ImportError_("Downloaded YouTube file is missing or empty.", retryable=True)
+            log.info(
+                "downloaded YouTube video id=%s size_mb=%.1f",
+                cleaned_id,
+                result.stat().st_size / (1024 * 1024),
+            )
+            return result
+    except yt_dlp.utils.DownloadError as exc:
         msg = str(exc)
-        fatal = any(k in msg.lower() for k in ("private video", "members-only", "unavailable", "removed", "age"))
-        raise ImportError_(msg[:500], retryable=not fatal) from exc
-
-    if not path.exists():
-        candidates = list(dest_dir.glob("*.mp4")) + list(dest_dir.glob("*.mkv")) + list(dest_dir.glob("*.webm"))
-        if not candidates:
-            raise ImportError_("YouTube import produced no media file")
-        path = max(candidates, key=lambda p: p.stat().st_size)
-
-    log.info("imported YouTube %s -> %s (%.1f MB)", video_id, path.name, path.stat().st_size / 1024 / 1024)
-    return path
+        low = msg.lower()
+        fatal = any(marker in low for marker in _FATAL_ERROR_MARKERS)
+        if "sign in to confirm you're not a bot" in low or "confirm you\u2019re not a bot" in low:
+            raise ImportError_(
+                "YouTube blocked the datacenter download with a bot check. Configure YOUTUBE_COOKIES_B64 "
+                "on the worker for authorized videos, or upload the video file directly.",
+                retryable=False,
+            ) from exc
+        raise ImportError_(f"YouTube import failed: {msg[:350]}", retryable=not fatal) from exc
+    finally:
+        if delete_cookie and cookie_path is not None:
+            try:
+                cookie_path.unlink(missing_ok=True)
+            except OSError:
+                pass

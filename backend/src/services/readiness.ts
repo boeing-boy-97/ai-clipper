@@ -1,4 +1,4 @@
-import { supabaseConfigDiagnostics } from "../config/env.js";
+import { env, supabaseConfigDiagnostics } from "../config/env.js";
 import { classifySupabaseError, isSupabaseConfigured, supabaseAdmin } from "../config/supabase.js";
 
 /**
@@ -119,6 +119,85 @@ export async function checkSupabase(): Promise<ReadinessCheck> {
   };
 }
 
+export type WorkerQueueSnapshot = {
+  queue_channel: string;
+  redis_configured: boolean;
+  queued_jobs: number;
+  oldest_queued_seconds: number | null;
+  active_workers: number | null;
+  last_heartbeat_at: string | null;
+  warning?: string;
+};
+
+const WORKER_HEARTBEAT_TTL_MS = 120_000;
+
+/**
+ * Advisory queue & background-worker snapshot for `/api/ready`.
+ * Never blocks HTTP 200 readiness of the API web service on its own, and
+ * degrades cleanly when optional migration `012_worker_heartbeats.sql` is not yet applied.
+ */
+export async function checkWorkerQueue(): Promise<WorkerQueueSnapshot> {
+  const base: WorkerQueueSnapshot = {
+    queue_channel: env.queueChannel,
+    redis_configured: Boolean(env.redisUrl),
+    queued_jobs: 0,
+    oldest_queued_seconds: null,
+    active_workers: null,
+    last_heartbeat_at: null,
+  };
+  if (!isSupabaseConfigured) return base;
+
+  try {
+    const queuedRes = await withTimeout(
+      supabaseAdmin
+        .from("ac_jobs")
+        .select("created_at")
+        .in("status", ["queued", "retrying"])
+        .order("created_at", { ascending: true })
+        .limit(50),
+      READINESS_TIMEOUT_MS,
+      "queue snapshot",
+    );
+    if (!queuedRes.error && Array.isArray(queuedRes.data)) {
+      base.queued_jobs = queuedRes.data.length;
+      if (queuedRes.data[0]?.created_at) {
+        const ageMs = Date.now() - new Date(queuedRes.data[0].created_at).getTime();
+        base.oldest_queued_seconds = Math.max(0, Math.floor(ageMs / 1000));
+      }
+    }
+  } catch {
+    // Advisory telemetry only; never fail API readiness.
+  }
+
+  try {
+    const cutoffIso = new Date(Date.now() - WORKER_HEARTBEAT_TTL_MS).toISOString();
+    const hbRes = await withTimeout(
+      supabaseAdmin
+        .from("ac_worker_heartbeats")
+        .select("worker_id,status,last_heartbeat_at")
+        .order("last_heartbeat_at", { ascending: false })
+        .limit(20),
+      READINESS_TIMEOUT_MS,
+      "worker heartbeat snapshot",
+    );
+    if (!hbRes.error && Array.isArray(hbRes.data)) {
+      base.last_heartbeat_at = hbRes.data[0]?.last_heartbeat_at ?? null;
+      base.active_workers = hbRes.data.filter(
+        (r) => r.status !== "offline" && typeof r.last_heartbeat_at === "string" && r.last_heartbeat_at >= cutoffIso,
+      ).length;
+    }
+  } catch {
+    // Table may not exist until migration 012 is applied.
+  }
+
+  if (base.active_workers === 0) {
+    base.warning = "No active background worker heartbeat in the last 120s — deploy or restart ai-clipper-worker.";
+  } else if (base.queued_jobs > 0 && (base.oldest_queued_seconds ?? 0) >= 60 && base.active_workers === null) {
+    base.warning = "Jobs have been queued for over 60s with no worker heartbeat table — verify ai-clipper-worker is running.";
+  }
+  return base;
+}
+
 /**
  * Full readiness evaluation. Probes both Supabase PostgREST and Auth Admin
  * (needed for Firebase-to-Supabase user provisioning). Keeps `checks.supabase`
@@ -127,13 +206,24 @@ export async function checkSupabase(): Promise<ReadinessCheck> {
 export async function evaluateReadiness(): Promise<{
   ready: boolean;
   checks: Record<string, { ok: boolean; error?: string }>;
+  worker: WorkerQueueSnapshot;
 }> {
   const [db, authAdmin] = await Promise.all([checkSupabaseDb(), checkSupabaseAuthAdmin()]);
   const aggregateOk = db.ok && authAdmin.ok;
+  const worker = db.ok
+    ? await checkWorkerQueue()
+    : {
+        queue_channel: env.queueChannel,
+        redis_configured: Boolean(env.redisUrl),
+        queued_jobs: 0,
+        oldest_queued_seconds: null,
+        active_workers: null,
+        last_heartbeat_at: null,
+      };
   const checks: Record<string, { ok: boolean; error?: string }> = {
     supabase: aggregateOk ? { ok: true } : { ok: false, error: !db.ok ? db.error : authAdmin.error },
     supabase_db: db.ok ? { ok: true } : { ok: false, error: db.error },
     supabase_auth_admin: authAdmin.ok ? { ok: true } : { ok: false, error: authAdmin.error },
   };
-  return { ready: aggregateOk, checks };
+  return { ready: aggregateOk, checks, worker };
 }

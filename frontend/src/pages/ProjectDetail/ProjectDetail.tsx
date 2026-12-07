@@ -13,17 +13,27 @@ import { PublishDialog } from "../../components/PublishDialog";
 import "./ProjectDetail.css";
 
 const STAGES = [
+  ["queued", "Queued"],
   ["validating", "Validating source"],
   ["importing", "Importing media"],
-  ["probing", "Inspecting video"],
+  ["inspecting", "Inspecting video"],
   ["extracting_audio", "Extracting audio"],
   ["transcribing", "Transcribing speech"],
-  ["analyzing", "Finding moments"],
+  ["detecting_moments", "Detecting moments"],
   ["scoring", "Scoring clips"],
   ["rendering", "Rendering clips"],
   ["uploading", "Uploading results"],
   ["completed", "Completed"],
 ] as const;
+
+const STAGE_ALIASES: Record<string, string> = {
+  probing: "inspecting",
+  analyzing: "detecting_moments",
+};
+
+function normalizeStage(stage: string): string {
+  return STAGE_ALIASES[stage] ?? stage;
+}
 
 type Tab = "clips" | "transcript" | "activity";
 
@@ -107,30 +117,47 @@ export default function ProjectDetail() {
 
       <InlineError>{err}</InlineError>
 
-      {active && latest && (
-        <Card title="Processing" description={latest.message ?? undefined} className="mb-4">
-          <div className="progress">
-            <div className="progress__bar" style={{ width: `${Math.max(2, latest.progress)}%` }} />
-          </div>
-          <div className="row row--between mt-2 text-xs text-muted">
-            <span>{STAGES.find(([s]) => s === latest.stage)?.[1] ?? latest.stage}</span>
-            <span>{latest.progress}%</span>
-          </div>
-          <ol className="stage-list">
-            {STAGES.map(([key, label]) => {
-              const currentIndex = STAGES.findIndex(([s]) => s === latest.stage);
-              const index = STAGES.findIndex(([s]) => s === key);
-              const state = index < currentIndex ? "done" : index === currentIndex ? "active" : "todo";
-              return (
-                <li key={key} className={`stage-list__item stage-list__item--${state}`}>
-                  <span className="stage-list__dot" aria-hidden />
-                  {label}
-                </li>
-              );
-            })}
-          </ol>
-        </Card>
-      )}
+      {active && latest && (() => {
+        const canonicalStage = normalizeStage(latest.stage);
+        const currentIndex = STAGES.findIndex(([s]) => s === canonicalStage);
+        const queuedSeconds = latest.status === "queued" && latest.created_at
+          ? Math.max(0, Math.floor((Date.now() - new Date(latest.created_at).getTime()) / 1000))
+          : 0;
+        const waitingLong = latest.status === "queued" && latest.progress === 0 && queuedSeconds >= 60;
+        const cardTitle = latest.status === "retrying"
+          ? "Retrying processing"
+          : latest.status === "queued"
+            ? "Queued"
+            : "Processing";
+        return (
+          <Card title={cardTitle} description={latest.message ?? undefined} className="mb-4">
+            <div className="progress">
+              <div className="progress__bar" style={{ width: `${Math.max(2, latest.progress)}%` }} />
+            </div>
+            <div className="row row--between mt-2 text-xs text-muted">
+              <span>{STAGES.find(([s]) => s === canonicalStage)?.[1] ?? canonicalStage}</span>
+              <span>{latest.progress}%</span>
+            </div>
+            {waitingLong && (
+              <p className="hint mt-2" role="status">
+                Waiting in queue for {Math.floor(queuedSeconds / 60)}m+ — no background worker has claimed this job yet.
+                Confirm the <code>ai-clipper-worker</code> service is running and connected to the same Supabase project.
+              </p>
+            )}
+            <ol className="stage-list">
+              {STAGES.map(([key, label], index) => {
+                const state = index < currentIndex ? "done" : index === currentIndex ? "active" : "todo";
+                return (
+                  <li key={key} className={`stage-list__item stage-list__item--${state}`}>
+                    <span className="stage-list__dot" aria-hidden />
+                    {label}
+                  </li>
+                );
+              })}
+            </ol>
+          </Card>
+        );
+      })()}
 
       {latest?.status === "failed" && (
         <Card title="Processing failed" className="mb-4">

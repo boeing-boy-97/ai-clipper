@@ -5,17 +5,30 @@ import { conflict, notFound, forbidden, serverError } from "../utils/errors.js";
 import type { ClipSettings } from "../types/index.js";
 
 export const STAGES = [
-  "queued", "validating", "importing", "probing", "extracting_audio",
-  "transcribing", "analyzing", "scoring", "rendering", "uploading", "completed",
+  "queued", "validating", "importing", "inspecting", "extracting_audio",
+  "transcribing", "detecting_moments", "scoring", "rendering", "uploading", "completed",
 ] as const;
 
-async function enqueueSignal(jobId: string) {
+async function enqueueSignal(jobId: string, kind: "process" | "render", projectId: string) {
   const redis = await getRedis();
-  if (!redis) return; // DB polling covers this case
+  if (!redis) {
+    logger.info(
+      { jobId, projectId, kind, queueChannel: QUEUE_CHANNEL, redisNotified: false },
+      "job queued in Postgres ac_jobs (Redis unset — worker polls DB)",
+    );
+    return;
+  }
   try {
-    await redis.publish(QUEUE_CHANNEL, JSON.stringify({ job_id: jobId }));
+    const subscribers = await redis.publish(QUEUE_CHANNEL, JSON.stringify({ job_id: jobId }));
+    logger.info(
+      { jobId, projectId, kind, queueChannel: QUEUE_CHANNEL, redisNotified: true, subscribers },
+      "job queued and wake-up signal published",
+    );
   } catch (e) {
-    logger.warn({ err: String(e) }, "queue publish failed, worker will poll");
+    logger.warn(
+      { jobId, projectId, kind, queueChannel: QUEUE_CHANNEL, err: e instanceof Error ? e.message : String(e) },
+      "queue publish failed; worker will claim via Postgres polling",
+    );
   }
 }
 
@@ -105,7 +118,7 @@ export async function createProcessJob(params: {
   }
 
   await supabaseAdmin.from("ac_projects").update({ status: "processing" }).eq("id", params.projectId);
-  await enqueueSignal(job.id);
+  await enqueueSignal(job.id, "process", params.projectId);
   return { job, deduplicated: false };
 }
 
@@ -140,7 +153,7 @@ export async function createRenderJob(params: {
     clip_id: clip.id, job_id: job.id, user_id: params.userId, overrides: params.overrides,
   });
   await supabaseAdmin.from("ac_clips").update({ status: "queued" }).eq("id", clip.id);
-  await enqueueSignal(job.id);
+  await enqueueSignal(job.id, "render", clip.project_id);
   return job;
 }
 
