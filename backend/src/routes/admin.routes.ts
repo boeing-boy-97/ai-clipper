@@ -13,6 +13,7 @@ import {
   retentionPlan,
 } from "../services/storageCleanupService.js";
 import { runPublisherTick } from "../services/publisherService.js";
+import { getWorkerFleetSummary } from "../services/workerHealthService.js";
 import { runDueWorkflows } from "../services/automationService.js";
 
 /**
@@ -218,26 +219,57 @@ adminRoutes.get("/publishing", async (_req, res, next) => {
 adminRoutes.get("/health", async (_req, res, next) => {
   try {
     const started = Date.now();
-    const [{ count: queued }, { count: staleJobs }, { count: duePublishes }, { data: lastJob }, { data: lastBeat }] = await Promise.all([
+    const [
+      { count: queued },
+      { count: processing },
+      { count: completed },
+      { count: failed },
+      { count: duePublishes },
+      { data: lastJob },
+      { data: oldestQueued },
+      fleet,
+    ] = await Promise.all([
       supabaseAdmin.from("ac_jobs").select("id", { count: "exact", head: true }).in("status", ["queued", "retrying"]),
       supabaseAdmin.from("ac_jobs").select("id", { count: "exact", head: true }).eq("status", "processing"),
+      supabaseAdmin.from("ac_jobs").select("id", { count: "exact", head: true }).eq("status", "completed"),
+      supabaseAdmin.from("ac_jobs").select("id", { count: "exact", head: true }).eq("status", "failed"),
       supabaseAdmin.from("ac_publishing_jobs").select("id", { count: "exact", head: true })
         .in("status", ["queued", "scheduled"]).or(`status.eq.queued,scheduled_at.lte.${new Date().toISOString()}`),
       supabaseAdmin.from("ac_jobs").select("created_at").order("created_at", { ascending: false }).limit(1).maybeSingle(),
-      supabaseAdmin.from("ac_jobs").select("heartbeat_at").not("heartbeat_at", "is", null).order("heartbeat_at", { ascending: false }).limit(1).maybeSingle(),
+      supabaseAdmin.from("ac_jobs").select("created_at").in("status", ["queued", "retrying"]).order("created_at", { ascending: true }).limit(1).maybeSingle(),
+      getWorkerFleetSummary(),
     ]);
+
+    const oldestQueuedSeconds = oldestQueued?.created_at
+      ? Math.max(0, Math.floor((Date.now() - new Date(oldestQueued.created_at).getTime()) / 1000))
+      : null;
 
     res.json({
       success: true,
       data: {
         database_latency_ms: Date.now() - started,
         queued_jobs: queued ?? 0,
-        processing_jobs: staleJobs ?? 0,
+        processing_jobs: processing ?? 0,
+        completed_jobs: completed ?? 0,
+        failed_jobs: failed ?? 0,
         due_publishing: duePublishes ?? 0,
+        oldest_queued_seconds: oldestQueuedSeconds,
+        queue_channel: fleet.queue_channel,
+        redis_configured: fleet.redis_configured,
+        redis_connected: fleet.redis_connected,
         last_job_at: lastJob?.created_at ?? null,
-        last_worker_heartbeat_at: lastBeat?.heartbeat_at ?? null,
-        // True only when a worker has actually claimed a job and written a heartbeat.
-        worker_seen: !!lastBeat?.heartbeat_at,
+        last_worker_heartbeat_at: fleet.last_heartbeat_at,
+        worker_seen: fleet.seen,
+        worker_online: fleet.online,
+        worker_status: fleet.status,
+        active_workers: fleet.active_workers ?? 0,
+        degraded_workers: fleet.degraded_workers,
+        ffmpeg_available: fleet.ffmpeg_available,
+        queue_connected: fleet.queue_connected,
+        storage_ready: fleet.storage_ready,
+        current_job_id: fleet.current_job_id,
+        last_worker_error: fleet.last_error,
+        workers: fleet.workers,
       },
     });
   } catch (e) { next(e); }

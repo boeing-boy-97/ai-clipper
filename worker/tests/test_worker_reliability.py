@@ -657,19 +657,23 @@ def test_consumer_loop_survives_db_blip_claims_job_and_writes_heartbeat(tmp_path
         "upsert_worker_heartbeat",
         lambda **kw: (hb_statuses.append(kw["status"]), True)[1],
     )
-    monkeypatch.setattr(consumer, "handle_job", lambda j: handled.append(j["id"]))
+    monkeypatch.setattr(consumer, "handle_job", lambda j: (handled.append(j["id"]), (True, None))[1])
     monkeypatch.setattr(consumer, "_sleep_interruptible", lambda _s: None)
+    monkeypatch.setattr(consumer, "_check_ffmpeg_available", lambda: True)
+    monkeypatch.setattr(consumer.storage, "probe", lambda: (True, None))
 
     # Patch consumer.CONFIG directly (test_config.py reloads app.config earlier in the session).
     prev = {
         "temp_root": consumer.CONFIG.temp_root,
         "redis_url": consumer.CONFIG.redis_url,
+        "supabase_url": consumer.CONFIG.supabase_url,
         "worker_poll_seconds": consumer.CONFIG.worker_poll_seconds,
         "max_concurrent_jobs": consumer.CONFIG.max_concurrent_jobs,
     }
     try:
         object.__setattr__(consumer.CONFIG, "temp_root", tmp_path)
         object.__setattr__(consumer.CONFIG, "redis_url", "")
+        object.__setattr__(consumer.CONFIG, "supabase_url", "https://example.supabase.co")
         object.__setattr__(consumer.CONFIG, "worker_poll_seconds", 0.1)
         object.__setattr__(consumer.CONFIG, "max_concurrent_jobs", 1)
         consumer.run_forever()
@@ -681,6 +685,170 @@ def test_consumer_loop_survives_db_blip_claims_job_and_writes_heartbeat(tmp_path
     assert handled == ["job-loop-1"]
     assert "online" in hb_statuses and "busy" in hb_statuses and hb_statuses[-1] == "offline"
     assert (tmp_path / "worker.heartbeat").is_file()
+
+
+def test_consumer_heartbeat_reports_degraded_when_ffmpeg_or_storage_fails(tmp_path, monkeypatch):
+    from app.queue import consumer
+
+    beats: list[dict] = []
+    calls = 0
+
+    def fake_claim(_worker_id):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return {"id": "job-fail-1", "project_id": "p-1", "kind": "process", "attempts": 1, "max_attempts": 3}
+        consumer._stop = True
+        return None
+
+    monkeypatch.setattr(consumer.repository, "requeue_stale_jobs", lambda _m=None: 0)
+    monkeypatch.setattr(consumer.repository, "claim_job", fake_claim)
+    monkeypatch.setattr(consumer.repository, "upsert_worker_heartbeat", lambda **kw: (beats.append(kw), True)[1])
+    monkeypatch.setattr(consumer, "handle_job", lambda _j: (False, "failed with Bearer secretToken999999"))
+    monkeypatch.setattr(consumer, "_sleep_interruptible", lambda _s: None)
+    monkeypatch.setattr(consumer, "_check_ffmpeg_available", lambda: False)
+    monkeypatch.setattr(consumer.storage, "probe", lambda: (True, None))
+
+    prev_root = consumer.CONFIG.temp_root
+    prev_redis = consumer.CONFIG.redis_url
+    try:
+        object.__setattr__(consumer.CONFIG, "temp_root", tmp_path)
+        object.__setattr__(consumer.CONFIG, "redis_url", "")
+        consumer.run_forever()
+    finally:
+        object.__setattr__(consumer.CONFIG, "temp_root", prev_root)
+        object.__setattr__(consumer.CONFIG, "redis_url", prev_redis)
+
+    assert any(b["status"] == "degraded" and b["ffmpeg_available"] is False for b in beats)
+    busy_beat = next(b for b in beats if b["current_job_id"] == "job-fail-1")
+    assert busy_beat["processing_status"] == "processing"
+    final_beat = beats[-1]
+    assert final_beat["status"] == "offline"
+    assert final_beat["jobs_failed"] == 1
+    assert "secretToken999999" not in (final_beat["last_error"] or "")
+
+
+def test_transcription_and_gemini_clients_do_not_retry_permanent_4xx_and_use_header(tmp_path, monkeypatch):
+    from app.ai import gemini_client
+    from app.transcription.client import TranscriptionClient, TranscriptionError
+
+    # 1. OpenAI transcription 401 fails in 1 call (no retry storm)
+    audio = tmp_path / "chunk.mp3"
+    audio.write_bytes(b"fake-mp3")
+    t_calls = 0
+
+    class _FakeOpenAIClient:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def post(self, url, headers=None, data=None, files=None):
+            nonlocal t_calls
+            t_calls += 1
+            assert "openai.com" in url
+            assert data["model"] == "whisper-1"
+            return httpx.Response(401, text="Incorrect API key")
+
+    monkeypatch.setattr("app.transcription.client.httpx.Client", _FakeOpenAIClient)
+    tc = TranscriptionClient(provider="openai", api_key="sk-test-fake")
+    with pytest.raises(TranscriptionError) as exc_t:
+        tc.transcribe(audio)
+    assert exc_t.value.retryable is False
+    assert t_calls == 1
+
+    # 2. Gemini sends x-goog-api-key header (never ?key= query param) and does not retry 403
+    g_calls = 0
+
+    class _FakeGeminiClient:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def post(self, url, headers=None, params=None, json=None):
+            nonlocal g_calls
+            g_calls += 1
+            assert params is None, "Gemini API key must not be passed in URL query params"
+            assert headers and headers.get("x-goog-api-key") == "test-gem-key"
+            return httpx.Response(403, text="PERMISSION_DENIED")
+
+    monkeypatch.setattr("app.ai.gemini_client.httpx.Client", _FakeGeminiClient)
+    with pytest.raises(gemini_client.AIError) as exc_g:
+        gemini_client.generate_json("hello", schema_hint="test", api_key="test-gem-key")
+    assert exc_g.value.retryable is False
+    assert g_calls == 1
+
+
+def test_e2e_generates_and_persists_clip_metadata(tmp_path, monkeypatch):
+    repo = _InMemoryRepo()
+    updated_clips: list[dict] = []
+    orig_update = repo.update
+
+    def capture_update(table: str, match: dict, values: dict) -> list[dict]:
+        if table == "ac_clips":
+            updated_clips.append(dict(values))
+        return orig_update(table, match, values)
+
+    repo.update = capture_update  # type: ignore[method-assign]
+    repo.projects["p"] = {"id": "p", "name": "Demo", "status": "processing", "settings": {"clip_count": 1, "min_duration": 15, "max_duration": 45, "generate_metadata": True}}
+    repo.sources["s"] = {"id": "s", "provider": "youtube", "external_file_id": "yZOnv1MBTX4", "object_key": None, "import_status": "ready", "authorization_status": "verified"}
+    repo.jobs["j"] = {"id": "j", "project_id": "p", "user_id": "u", "source_id": "s", "kind": "process", "status": "queued", "stage": "queued", "progress": 0, "attempts": 0, "max_attempts": 3, "payload": {}}
+    _wire_repo(monkeypatch, repo)
+    monkeypatch.setattr(orchestrator, "download_youtube", lambda _v, d, on_progress=None: (d.mkdir(parents=True, exist_ok=True), (d / "source.mp4").write_bytes(b"mp4"), d / "source.mp4")[2])
+    monkeypatch.setattr(orchestrator, "validate_landed_file", lambda _p: {"duration_seconds": 90.0, "width": 1920, "height": 1080, "frame_rate": 30.0, "video_codec": "h264", "audio_codec": "aac", "has_audio": True, "size_bytes": 100})
+    monkeypatch.setattr(orchestrator, "extract_audio", lambda _s, o: (o.parent.mkdir(parents=True, exist_ok=True), o.write_bytes(b"mp3"), o)[2])
+    monkeypatch.setattr(orchestrator, "transcribe_audio", lambda *_a, **_k: {
+        "language": "en",
+        "full_text": "Why do background jobs stay queued? Because you need a dedicated worker writing heartbeats.",
+        "word_count": 15,
+        "model": "whisper-1",
+        "segments": [
+            {"idx": 0, "start": 0.0, "end": 12.0, "text": "Here is the key insight about reliable workers."},
+            {"idx": 1, "start": 12.0, "end": 28.0, "text": "Why do background jobs stay queued?"},
+            {"idx": 2, "start": 28.0, "end": 55.0, "text": "Because you need a dedicated worker writing heartbeats."},
+            {"idx": 3, "start": 55.0, "end": 90.0, "text": "Always deploy a background worker with matching credentials."},
+        ],
+    })
+    monkeypatch.setattr(orchestrator, "detect_moments", lambda **_k: [{
+        "start": 10.0, "end": 42.0, "hook": "Why heartbeats matter",
+        "title": "Raw title", "reason": "Good", "category": "tip",
+        "transcript_excerpt": "Why do background jobs stay queued?",
+        "score": 8.8, "scores": {"hook": 9.0, "clarity": 8.6},
+    }])
+
+    def fake_render(**kw):
+        dest: Path = kw["dest"]
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"mp4")
+        srt = dest.with_suffix(".srt")
+        srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nHi\n", encoding="utf-8")
+        return SimpleNamespace(video=dest, srt=srt, thumbnail_from=0.5)
+
+    monkeypatch.setattr(orchestrator, "render_clip", fake_render)
+    monkeypatch.setattr(orchestrator, "validate_output", lambda _p, expected_width, expected_height, expected_duration: {"size_bytes": 3, "width": expected_width, "height": expected_height, "duration_seconds": expected_duration})
+    monkeypatch.setattr(orchestrator, "make_thumbnail", lambda _v, o, at_seconds=0.5: (o.parent.mkdir(parents=True, exist_ok=True), o.write_bytes(b"jpg"), o)[2])
+    monkeypatch.setattr(orchestrator.storage, "upload", lambda _p, k, _ct: k)
+    monkeypatch.setattr(orchestrator, "generate_metadata", lambda **_k: {
+        "source": "ai",
+        "youtube": {"title": "Gemini Shorts Title", "description": "Sharper description", "hashtags": ["ai"], "tags": ["shorts"]},
+        "instagram": {"caption": "IG caption", "hashtags": ["ai"]},
+    })
+
+    with _patch_config(temp_root=tmp_path):
+        ok, err = handle_job(repo.claim_job("w-meta"))  # type: ignore[arg-type]
+    assert ok is True and err is None
+    assert updated_clips and updated_clips[-1]["title"] == "Gemini Shorts Title"
+    assert updated_clips[-1]["metadata"]["source"] == "ai"
+    assert updated_clips[-1]["metadata_generated_at"] == "now()"
 
 
 # ── 8. Render Blueprint contract check ───────────────────────────────────────

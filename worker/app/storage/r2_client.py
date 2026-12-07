@@ -76,6 +76,19 @@ class Storage:
             raise StorageError(f"sign failed: {r.text[:200]}")
         return f"{CONFIG.supabase_url}/storage/v1{r.json()['signedURL']}"
 
+    def probe(self) -> tuple[bool, str | None]:
+        """Non-destructive check verifying the configured storage bucket is reachable."""
+        try:
+            if self.driver == "r2":
+                self._s3.head_bucket(Bucket=self.bucket)
+                return True, None
+            r = self._http.get(f"/bucket/{self.bucket}")
+            if r.status_code < 400:
+                return True, None
+            return False, f"storage bucket check returned HTTP {r.status_code}"
+        except Exception as exc:  # noqa: BLE001
+            return False, f"storage unreachable: {type(exc).__name__}"
+
     def delete(self, key: str) -> None:
         try:
             if self.driver == "r2":

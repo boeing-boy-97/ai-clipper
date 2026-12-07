@@ -384,19 +384,25 @@ export const env = {
     isProd && (process.env.INTERNAL_SCHEDULER_ENABLED ?? "true").toLowerCase() !== "false",
   schedulerPollSeconds: Math.max(15, num("SCHEDULER_POLL_SECONDS", 60)),
   youtubeOauth: {
-    clientId: process.env.YOUTUBE_CLIENT_ID ?? "",
-    clientSecret: process.env.YOUTUBE_CLIENT_SECRET ?? "",
-    redirectUri: process.env.YOUTUBE_REDIRECT_URI ?? "",
+    // Accepts existing YOUTUBE_CLIENT_ID/SECRET first, with fallback aliases for
+    // GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET so standard Google Cloud env naming works seamlessly.
+    clientId:
+      sanitizeEnvValue(process.env.YOUTUBE_CLIENT_ID).value ||
+      sanitizeEnvValue(process.env.GOOGLE_CLIENT_ID).value,
+    clientSecret:
+      sanitizeEnvValue(process.env.YOUTUBE_CLIENT_SECRET).value ||
+      sanitizeEnvValue(process.env.GOOGLE_CLIENT_SECRET).value,
+    redirectUri: sanitizeEnvValue(process.env.YOUTUBE_REDIRECT_URI).value,
   },
   googleDriveOauth: {
-    clientId: process.env.GOOGLE_DRIVE_CLIENT_ID ?? "",
-    clientSecret: process.env.GOOGLE_DRIVE_CLIENT_SECRET ?? "",
-    redirectUri: process.env.GOOGLE_DRIVE_REDIRECT_URI ?? "",
+    clientId: sanitizeEnvValue(process.env.GOOGLE_DRIVE_CLIENT_ID).value,
+    clientSecret: sanitizeEnvValue(process.env.GOOGLE_DRIVE_CLIENT_SECRET).value,
+    redirectUri: sanitizeEnvValue(process.env.GOOGLE_DRIVE_REDIRECT_URI).value,
   },
   metaOauth: {
-    appId: process.env.META_APP_ID ?? "",
-    appSecret: process.env.META_APP_SECRET ?? "",
-    redirectUri: process.env.META_REDIRECT_URI ?? "",
+    appId: sanitizeEnvValue(process.env.META_APP_ID).value,
+    appSecret: sanitizeEnvValue(process.env.META_APP_SECRET).value,
+    redirectUri: sanitizeEnvValue(process.env.META_REDIRECT_URI).value,
   },
   // Render injects RENDER_EXTERNAL_URL (e.g. https://ai-clipper-api.onrender.com);
   // without this fallback OAuth callback URLs would be built against localhost

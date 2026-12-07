@@ -291,36 +291,136 @@ export default function OwnerPanel() {
         {!health ? (
           <p className="hint">Health data unavailable.</p>
         ) : (
-          <div className="health-grid">
-            <div className="health-cell">
-              <span className="health-cell__label">Database latency</span>
-              <span className={`health-cell__value ${health.database_latency_ms > 800 ? "is-warn" : ""}`}>
-                {health.database_latency_ms} ms
-              </span>
+          <>
+            <div className="health-grid">
+              <div className="health-cell">
+                <span className="health-cell__label">FFmpeg Worker</span>
+                <span className="health-cell__value">
+                  <Badge
+                    tone={
+                      health.worker_status === "online"
+                        ? "success"
+                        : health.worker_status === "degraded"
+                          ? "warning"
+                          : "danger"
+                    }
+                  >
+                    {health.worker_status === "online"
+                      ? `Online (${health.active_workers ?? 1})`
+                      : health.worker_status === "degraded"
+                        ? `Degraded (${health.degraded_workers ?? 1})`
+                        : "Offline"}
+                  </Badge>
+                </span>
+              </div>
+              <div className="health-cell">
+                <span className="health-cell__label">Last heartbeat</span>
+                <span className="health-cell__value">
+                  {health.last_worker_heartbeat_at
+                    ? new Date(health.last_worker_heartbeat_at).toLocaleString()
+                    : "none yet"}
+                </span>
+              </div>
+              <div className="health-cell">
+                <span className="health-cell__label">Queue status</span>
+                <span className="health-cell__value">
+                  Postgres (<code className="mono">{health.queue_channel ?? "ac:jobs:new"}</code>)
+                  {health.redis_configured
+                    ? health.redis_connected ? " · Redis live" : " · Redis polling fallback"
+                    : " · DB poll"}
+                </span>
+              </div>
+              <div className="health-cell">
+                <span className="health-cell__label">Database latency</span>
+                <span className={`health-cell__value ${health.database_latency_ms > 800 ? "is-warn" : ""}`}>
+                  {health.database_latency_ms} ms
+                </span>
+              </div>
+              <div className="health-cell">
+                <span className="health-cell__label">Queued jobs</span>
+                <span className={`health-cell__value ${health.queued_jobs > 0 && health.worker_status !== "online" ? "is-warn" : ""}`}>
+                  {health.queued_jobs}
+                  {health.oldest_queued_seconds && health.oldest_queued_seconds >= 60
+                    ? ` (oldest ${Math.floor(health.oldest_queued_seconds / 60)}m)`
+                    : ""}
+                </span>
+              </div>
+              <div className="health-cell">
+                <span className="health-cell__label">Active jobs</span>
+                <span className="health-cell__value">{health.processing_jobs}</span>
+              </div>
+              <div className="health-cell">
+                <span className="health-cell__label">Completed jobs</span>
+                <span className="health-cell__value">{health.completed_jobs ?? 0}</span>
+              </div>
+              <div className="health-cell">
+                <span className="health-cell__label">Failed jobs</span>
+                <span className={`health-cell__value ${(health.failed_jobs ?? 0) > 0 ? "is-warn" : ""}`}>
+                  {health.failed_jobs ?? 0}
+                </span>
+              </div>
+              <div className="health-cell">
+                <span className="health-cell__label">Publishes due</span>
+                <span className="health-cell__value">{health.due_publishing}</span>
+              </div>
+              <div className="health-cell">
+                <span className="health-cell__label">Last job</span>
+                <span className="health-cell__value">
+                  {health.last_job_at ? new Date(health.last_job_at).toLocaleString() : "none yet"}
+                </span>
+              </div>
             </div>
-            <div className="health-cell">
-              <span className="health-cell__label">Queued jobs</span>
-              <span className="health-cell__value">{health.queued_jobs}</span>
-            </div>
-            <div className="health-cell">
-              <span className="health-cell__label">Processing now</span>
-              <span className="health-cell__value">{health.processing_jobs}</span>
-            </div>
-            <div className="health-cell">
-              <span className="health-cell__label">Publishes due</span>
-              <span className="health-cell__value">{health.due_publishing}</span>
-            </div>
-            <div className="health-cell">
-              <span className="health-cell__label">Last job</span>
-              <span className="health-cell__value">
-                {health.last_job_at ? new Date(health.last_job_at).toLocaleString() : "none yet"}
-              </span>
-            </div>
-            <div className="health-cell">
-              <span className="health-cell__label">Worker seen</span>
-              <span className="health-cell__value">{health.worker_seen ? "yes" : "no jobs yet"}</span>
-            </div>
-          </div>
+
+            {health.last_worker_error && health.worker_status !== "online" && (
+              <p className="hint mt-3" style={{ color: "var(--danger)" }}>
+                Last worker error: {health.last_worker_error}
+              </p>
+            )}
+
+            {health.workers && health.workers.length > 0 ? (
+              <div className="mt-4" style={{ overflowX: "auto" }}>
+                <table className="data-table" style={{ width: "100%", fontSize: "0.82rem" }}>
+                  <thead>
+                    <tr>
+                      <th>Worker ID</th>
+                      <th>Status</th>
+                      <th>State</th>
+                      <th>Current Job</th>
+                      <th>FFmpeg</th>
+                      <th>Queue</th>
+                      <th>Storage</th>
+                      <th>Done / Failed</th>
+                      <th>Last Heartbeat</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {health.workers.map((w) => (
+                      <tr key={w.worker_id}>
+                        <td className="mono">{w.worker_id}</td>
+                        <td>
+                          <Badge tone={w.status === "online" ? "success" : w.status === "degraded" ? "warning" : "danger"}>
+                            {w.status}
+                          </Badge>
+                        </td>
+                        <td>{w.processing_status}</td>
+                        <td className="mono">{w.current_job_id ? w.current_job_id.slice(0, 8) : "—"}</td>
+                        <td>{w.ffmpeg_available ? "OK" : "Missing"}</td>
+                        <td>{w.queue_connected ? "OK" : "Error"}</td>
+                        <td>{w.storage_ready ? "OK" : "Error"}</td>
+                        <td>{w.jobs_completed} / {w.jobs_failed}</td>
+                        <td>{new Date(w.last_heartbeat_at).toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="hint mt-3">
+                No worker heartbeat recorded yet. Deploy the <code className="mono">ai-clipper-worker</code> Docker
+                Background Worker on Render pointing to the same Supabase project to begin processing queued jobs.
+              </p>
+            )}
+          </>
         )}
       </Card>
 

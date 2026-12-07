@@ -6,7 +6,7 @@ import logging
 import re
 
 import httpx
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from app.config import CONFIG
 
@@ -24,7 +24,7 @@ class AIError(RuntimeError):
 @retry(
     stop=stop_after_attempt(3),
     wait=wait_exponential(multiplier=2, min=2, max=20),
-    retry=retry_if_exception_type(AIError),
+    retry=retry_if_exception(lambda exc: isinstance(exc, AIError) and exc.retryable),
     reraise=True,
 )
 def generate_json(prompt: str, *, schema_hint: str, temperature: float = 0.4,
@@ -44,7 +44,7 @@ def generate_json(prompt: str, *, schema_hint: str, temperature: float = 0.4,
     url = ENDPOINT.format(model=model or CONFIG.gemini_model)
     try:
         with httpx.Client(timeout=httpx.Timeout(180.0, connect=20.0)) as client:
-            r = client.post(url, params={"key": key}, json=body)
+            r = client.post(url, headers={"x-goog-api-key": key}, json=body)
     except httpx.HTTPError as exc:
         raise AIError(f"network: {exc}") from exc
 

@@ -17,6 +17,15 @@ export const socialRoutes = Router();
 /** OAuth callbacks — identity is proven by the one-time `state` row, not a bearer token. */
 export const socialCallbackRoutes = Router();
 
+/** Redirect browser back to Social Accounts with a safe, non-secret error summary. */
+function redirectOauthError(platform: string, code: string, message: string): string {
+  const target = new URL(`${env.frontendUrl.replace(/\/+$/, "")}/social-accounts`);
+  target.searchParams.set("platform", platform);
+  target.searchParams.set("oauth_error", code.slice(0, 64));
+  target.searchParams.set("oauth_message", message.slice(0, 220));
+  return target.toString();
+}
+
 socialRoutes.get("/accounts", async (req, res, next) => {
   try { res.json({ success: true, data: await listSocialAccounts(req.user!.id) }); } catch (e) { next(e); }
 });
@@ -48,23 +57,51 @@ socialRoutes.get("/youtube/connect", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-socialCallbackRoutes.get("/youtube/callback", async (req, res, next) => {
+socialCallbackRoutes.get("/youtube/callback", async (req, res) => {
   try {
+    const providerError = String(req.query.error ?? "");
+    if (providerError) {
+      const desc = providerError === "access_denied"
+        ? "You cancelled the Google authorization request."
+        : String(req.query.error_description ?? `Google returned error: ${providerError}`);
+      return res.redirect(redirectOauthError("youtube", providerError, desc));
+    }
     const code = String(req.query.code ?? "");
     const state = String(req.query.state ?? "");
-    if (!code || !state) throw badRequest("Missing OAuth code or state");
+    if (!code || !state) {
+      return res.redirect(redirectOauthError("youtube", "missing_params", "Missing OAuth authorization code or state."));
+    }
     const userId = await consumeOAuthState(state, "youtube");
     const cfg = await getOauthAppConfig("youtube");
-    if (!cfg) throw badRequest("YouTube OAuth is not configured");
+    if (!cfg) {
+      return res.redirect(redirectOauthError("youtube", "oauth_not_configured", "YouTube OAuth app is not configured."));
+    }
 
     const tokens = await exchangeGoogleCode(code, cfg);
     const chRes = await fetch("https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails&mine=true", {
       headers: { Authorization: `Bearer ${tokens.access_token}` },
     });
-    if (!chRes.ok) throw badRequest(`Could not read the YouTube channel (${chRes.status})`);
-    const ch = (await chRes.json()) as { items?: { id: string; snippet?: { title?: string; customUrl?: string } }[] };
+    if (!chRes.ok) {
+      return res.redirect(
+        redirectOauthError("youtube", "channel_lookup_failed", `Could not read your YouTube channel (HTTP ${chRes.status}). Confirm YouTube Data API v3 is enabled in Google Cloud.`),
+      );
+    }
+    const ch = (await chRes.json()) as {
+      items?: {
+        id: string;
+        snippet?: {
+          title?: string;
+          customUrl?: string;
+          thumbnails?: { medium?: { url?: string }; default?: { url?: string } };
+        };
+      }[];
+    };
     const channel = ch.items?.[0];
-    if (!channel) throw badRequest("No YouTube channel is attached to this Google account");
+    if (!channel) {
+      return res.redirect(
+        redirectOauthError("youtube", "no_channel", "No YouTube channel is attached to this Google account. Create a channel on YouTube first, then reconnect."),
+      );
+    }
 
     const account = await upsertAccount({
       userId,
@@ -72,15 +109,18 @@ socialCallbackRoutes.get("/youtube/callback", async (req, res, next) => {
       externalAccountId: channel.id,
       displayName: channel.snippet?.title ?? null,
       username: channel.snippet?.customUrl ?? null,
+      avatarUrl: channel.snippet?.thumbnails?.medium?.url ?? channel.snippet?.thumbnails?.default?.url ?? null,
       accountType: "channel",
       scopes: (tokens.scope ?? "").split(" ").filter(Boolean),
     });
     await saveTokens(account.id, tokens);
-    await audit({ ...req, user: { id: userId } } as typeof req, "social.connected", { type: "social", id: account.id }, { platform: "youtube" });
+    await audit({ ...req, user: { id: userId } } as typeof req, "social.connected", { type: "social", id: account.id }, { platform: "youtube", channel_id: channel.id });
 
-    // close the popup, or redirect back to the app
-    res.redirect(`${env.frontendUrl}/social-accounts?connected=youtube&account=${account.id}`);
-  } catch (e) { next(e); }
+    return res.redirect(`${env.frontendUrl.replace(/\/+$/, "")}/social-accounts?connected=youtube&account=${account.id}`);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Could not complete YouTube connection.";
+    return res.redirect(redirectOauthError("youtube", "callback_failed", msg));
+  }
 });
 
 socialRoutes.get("/google-drive/connect", async (req, res, next) => {
@@ -248,9 +288,21 @@ socialRoutes.post("/accounts/:id/refresh", async (req, res, next) => {
     // Ownership is asserted before any token work: getAccessToken() uses the service role
     // and would happily refresh *another tenant's* account if we passed the id straight through.
     const account = await getOwnedAccount(req.params.id, req.user!.id);
-    const token = await getAccessToken(account.id);
+    const token = await getAccessToken(account.id, { forceRefresh: true });
+    const { data: tokMeta } = await supabaseAdmin
+      .from("ac_oauth_tokens")
+      .select("access_token_expires_at")
+      .eq("social_account_id", account.id)
+      .maybeSingle();
     await audit(req, "social.token_refreshed", { type: "social", id: account.id });
-    res.json({ success: true, data: { refreshed: true, token_still_valid: !!token } });
+    res.json({
+      success: true,
+      data: {
+        refreshed: true,
+        token_still_valid: !!token,
+        access_token_expires_at: tokMeta?.access_token_expires_at ?? null,
+      },
+    });
   } catch (e) { next(e); }
 });
 

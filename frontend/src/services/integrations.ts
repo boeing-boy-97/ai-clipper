@@ -35,9 +35,22 @@ export type PipelineStatus = {
   in_process_publisher_enabled: boolean;
   internal_scheduler_enabled: boolean;
   oauth: { youtube: boolean; instagram: boolean; google_drive: boolean };
+  oauth_callback_urls?: { youtube: string; google_drive: string; instagram: string };
   connected_accounts: { youtube: number; instagram: number; google_drive: number };
   ai: { groq: boolean; openai: boolean; gemini: boolean; anthropic: boolean };
-  worker: { seen: boolean; last_heartbeat_at: string | null };
+  worker: {
+    seen: boolean;
+    online?: boolean;
+    status?: "online" | "degraded" | "offline";
+    active_workers?: number;
+    degraded_workers?: number;
+    ffmpeg_available?: boolean | null;
+    queue_connected?: boolean | null;
+    storage_ready?: boolean | null;
+    current_job_id?: string | null;
+    last_error?: string | null;
+    last_heartbeat_at: string | null;
+  };
 };
 
 export const integrationsApi = {
@@ -75,6 +88,8 @@ export type SocialAccount = {
   publishing_enabled: boolean;
   last_verified_at: string | null;
   last_error: string | null;
+  token_expires_at?: string | null;
+  has_refresh_token?: boolean;
 };
 
 export const socialApi = {
@@ -407,15 +422,54 @@ export type AdminJob = {
   finished_at: string | null;
 };
 
+export type WorkerHeartbeat = {
+  worker_id: string;
+  status: "online" | "degraded" | "offline";
+  raw_status: string;
+  processing_status: string;
+  current_job_id: string | null;
+  queue_channel: string;
+  queue_connected: boolean;
+  ffmpeg_available: boolean;
+  storage_ready: boolean;
+  redis_connected: boolean;
+  concurrency: number;
+  active_jobs: number;
+  jobs_completed: number;
+  jobs_failed: number;
+  youtube_enabled: boolean;
+  drive_enabled: boolean;
+  last_error: string | null;
+  started_at: string | null;
+  last_heartbeat_at: string;
+  stale_seconds: number;
+};
+
 /** Live system state the owner panel shows. Every field is measured, none are guesses. */
 export type AdminHealth = {
   database_latency_ms: number;
   queued_jobs: number;
   processing_jobs: number;
+  completed_jobs?: number;
+  failed_jobs?: number;
   due_publishing: number;
+  oldest_queued_seconds?: number | null;
+  queue_channel?: string;
+  redis_configured?: boolean;
+  redis_connected?: boolean;
   last_job_at: string | null;
   last_worker_heartbeat_at?: string | null;
   worker_seen: boolean;
+  worker_online?: boolean;
+  worker_status?: "online" | "degraded" | "offline";
+  active_workers?: number;
+  degraded_workers?: number;
+  ffmpeg_available?: boolean | null;
+  queue_connected?: boolean | null;
+  storage_ready?: boolean | null;
+  current_job_id?: string | null;
+  last_worker_error?: string | null;
+  workers?: WorkerHeartbeat[];
 };
 
 export type AdminPublishingRow = {

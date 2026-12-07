@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import shutil
 import signal
 import threading
 import time
@@ -12,7 +13,9 @@ from typing import Any
 
 from app.config import CONFIG, safe_redis_target
 from app.database.repository import is_invalid_api_key_error, repository
+from app.logging_config import redact_secrets
 from app.queue.job_handler import handle_job
+from app.storage.r2_client import storage
 
 log = logging.getLogger(__name__)
 
@@ -20,6 +23,7 @@ _stop = False
 _REDIS_RECONNECT_MIN = 5.0
 _REDIS_RECONNECT_MAX = 60.0
 _STALE_SCAN_INTERVAL = 60.0
+_STORAGE_PROBE_INTERVAL = 300.0
 _MAX_POLL_BACKOFF = 60.0
 
 
@@ -27,6 +31,10 @@ def _on_signal(signum: int, _frame: Any) -> None:
     global _stop
     log.info("received signal %s — finishing in-flight job(s) then exiting", signum)
     _stop = True
+
+
+def _check_ffmpeg_available() -> bool:
+    return bool(shutil.which(CONFIG.ffmpeg) and shutil.which(CONFIG.ffprobe))
 
 
 def _touch_local_heartbeat() -> Path:
@@ -168,29 +176,107 @@ def run_forever() -> None:
 
     last_stale_scan = 0.0
     last_heartbeat = 0.0
+    last_storage_probe = 0.0
+    storage_ready = True
+    storage_error: str | None = None
+    queue_connected = True
+    last_error: str | None = None
+    current_job_id: str | None = None
+    jobs_completed = 0
+    jobs_failed = 0
     error_backoff = max(1.0, float(CONFIG.worker_poll_seconds))
-    in_flight: dict[Future[None], str] = {}
+    in_flight: dict[Future[tuple[bool, str | None]], str] = {}
     executor = ThreadPoolExecutor(max_workers=concurrency, thread_name_prefix="clip-job") if concurrency > 1 else None
 
+    def _record_outcome(outcome: Any) -> None:
+        nonlocal jobs_completed, jobs_failed, last_error
+        if isinstance(outcome, tuple) and len(outcome) == 2:
+            ok, err = outcome
+            if ok:
+                jobs_completed += 1
+            else:
+                jobs_failed += 1
+                if err:
+                    last_error = redact_secrets(str(err))[:400]
+        else:
+            jobs_completed += 1
+
     def _prune_done() -> None:
+        nonlocal jobs_failed, last_error
         done = [f for f in in_flight if f.done()]
         for f in done:
             jid = in_flight.pop(f)
             exc = f.exception()
             if exc is not None:
+                jobs_failed += 1
+                last_error = redact_secrets(f"unhandled job error: {type(exc).__name__}: {exc}")[:400]
                 log.error("unhandled executor error for job %s: %s", jid, exc)
+            else:
+                _record_outcome(f.result())
 
-    def _emit_heartbeat(status: str = "online") -> None:
+    def _refresh_storage_probe(force: bool = False) -> None:
+        nonlocal last_storage_probe, storage_ready, storage_error
+        now_m = time.monotonic()
+        if not force and last_storage_probe > 0 and now_m - last_storage_probe < _STORAGE_PROBE_INTERVAL:
+            return
+        last_storage_probe = now_m
+        if not CONFIG.supabase_url and CONFIG.storage_driver == "supabase":
+            storage_ready, storage_error = False, "SUPABASE_URL not configured"
+            return
+        ok, err = storage.probe()
+        storage_ready = ok
+        storage_error = err
+        if not ok:
+            log.warning("storage dependency check failed: %s", err)
+
+    def _emit_heartbeat(requested_status: str = "online", active_job_id: str | None = None) -> None:
         _touch_local_heartbeat()
+        ffmpeg_ok = _check_ffmpeg_available()
+        if requested_status != "offline":
+            _refresh_storage_probe()
+
+        active_count = len(in_flight) + (1 if active_job_id and executor is None else 0)
+        reported_job_id = active_job_id or (next(iter(in_flight.values()), None) if in_flight else None)
+        deps_ok = queue_connected and ffmpeg_ok and storage_ready
+
+        if requested_status == "offline":
+            effective_status = "offline"
+            proc_status = "offline"
+        elif not deps_ok:
+            effective_status = "degraded"
+            proc_status = "processing" if active_count > 0 else "degraded"
+        elif requested_status == "busy" or active_count > 0:
+            effective_status = "busy"
+            proc_status = "processing"
+        else:
+            effective_status = "online"
+            proc_status = "idle"
+
+        dep_err = (
+            "ffmpeg/ffprobe missing on PATH"
+            if not ffmpeg_ok
+            else storage_error
+            if not storage_ready
+            else last_error
+        )
+
         repository.upsert_worker_heartbeat(
             worker_id=CONFIG.worker_id,
-            status=status,
+            status=effective_status,
+            processing_status=proc_status,
+            current_job_id=reported_job_id,
             queue_channel=CONFIG.queue_channel,
+            queue_connected=queue_connected,
+            ffmpeg_available=ffmpeg_ok,
+            storage_ready=storage_ready,
             concurrency=concurrency,
-            active_jobs=len(in_flight),
+            active_jobs=active_count,
+            jobs_completed=jobs_completed,
+            jobs_failed=jobs_failed,
             youtube_enabled=CONFIG.youtube_download_enabled,
             drive_enabled=CONFIG.drive_download_enabled,
             redis_connected=wakeup.connected,
+            last_error=dep_err,
             started_at=started_at,
         )
 
@@ -199,9 +285,9 @@ def run_forever() -> None:
             now = time.monotonic()
             _prune_done()
 
-            # Periodic worker liveness heartbeat (local file + optional DB table)
+            # Periodic worker liveness heartbeat (local file + dependency-verified DB row)
             if now - last_heartbeat >= max(5, int(CONFIG.heartbeat_interval_seconds)):
-                _emit_heartbeat("busy" if in_flight else "online")
+                _emit_heartbeat("busy" if in_flight else "online", current_job_id)
                 last_heartbeat = now
 
             # Startup + periodic stale-job crash recovery (every 60s)
@@ -215,15 +301,19 @@ def run_forever() -> None:
             if len(in_flight) < concurrency:
                 try:
                     job = repository.claim_job(CONFIG.worker_id)
+                    queue_connected = True
                     error_backoff = max(1.0, float(CONFIG.worker_poll_seconds))
                 except Exception as exc:  # noqa: BLE001
+                    queue_connected = False
                     if is_invalid_api_key_error(exc):
+                        last_error = "Supabase rejected SUPABASE_SERVICE_ROLE_KEY (Invalid API key)"
                         log.error(
                             "queue poll rejected by Supabase (Invalid API key) — verify SUPABASE_URL and "
                             "SUPABASE_SERVICE_ROLE_KEY match; retrying in %.0fs",
                             error_backoff,
                         )
                     else:
+                        last_error = redact_secrets(f"queue poll failed: {type(exc).__name__}: {exc}")[:400]
                         log.warning(
                             "queue poll failed (%s: %s) — retrying in %.0fs",
                             type(exc).__name__,
@@ -247,11 +337,16 @@ def run_forever() -> None:
                     if executor is not None:
                         fut = executor.submit(handle_job, job)
                         in_flight[fut] = job["id"]
-                    else:
-                        _emit_heartbeat("busy")
+                        _emit_heartbeat("busy", job["id"])
                         last_heartbeat = time.monotonic()
-                        handle_job(job)
-                        _emit_heartbeat("online")
+                    else:
+                        current_job_id = job["id"]
+                        _emit_heartbeat("busy", current_job_id)
+                        last_heartbeat = time.monotonic()
+                        outcome = handle_job(job)
+                        _record_outcome(outcome)
+                        current_job_id = None
+                        _emit_heartbeat("online", None)
                         last_heartbeat = time.monotonic()
                     continue
 
@@ -267,9 +362,15 @@ def run_forever() -> None:
         if executor is not None:
             log.info("waiting for %d in-flight job(s) to finish", len(in_flight))
             executor.shutdown(wait=True)
+            _prune_done()
         try:
-            _emit_heartbeat("offline")
+            _emit_heartbeat("offline", None)
         except Exception:  # noqa: BLE001
             pass
         wakeup.close()
-        log.info("worker %s stopped cleanly", CONFIG.worker_id)
+        log.info(
+            "worker %s stopped cleanly (completed=%d failed=%d)",
+            CONFIG.worker_id,
+            jobs_completed,
+            jobs_failed,
+        )
