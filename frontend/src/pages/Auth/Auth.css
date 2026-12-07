@@ -9,10 +9,6 @@
   min-height: 100vh;
   background: var(--bg-page);
 }
-@media (max-width: 900px) {
-  .auth { grid-template-columns: 1fr; }
-  .auth__aside { display: none; }
-}
 
 /* ── left brand panel ── */
 .auth__aside {
@@ -116,32 +112,108 @@
   font-size: var(--fs-sm);
   color: var(--text-muted);
 }
+.auth__card > .inline-note,
+.auth__card > .inline-error {
+  margin-bottom: var(--s-4);
+}
 .auth__form { display: flex; flex-direction: column; gap: var(--s-4); }
+.auth__form .input {
+  min-height: 44px;
+  padding: 10px 12px;
+  font-size: var(--fs-base);
+}
+.auth__form .btn {
+  height: 46px;
+  font-size: var(--fs-base);
+}
+
+/* Single standalone OAuth button — rendered directly as a <button> inside .auth__card
+   (never wrapped inside <Button>) so only one border, surface, and click target exists. */
 .auth__google {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--s-3);
   width: 100%;
-  height: 44px;
+  max-width: 100%;
+  min-width: 0;
+  height: 54px;
+  margin: 0 auto;
+  padding: 0 var(--s-4);
   border: 1px solid var(--border-strong);
   border-radius: var(--r-md);
-  background: var(--surface);
-  font-size: var(--fs-sm);
+  background: var(--input-bg);
+  box-shadow: var(--shadow-xs);
+  font-family: var(--font-sans);
+  font-size: var(--fs-md);
   font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.005em;
   color: var(--text);
-  transition: border-color var(--t-fast), box-shadow var(--t-fast), transform var(--t-fast);
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  user-select: none;
+  appearance: none;
+  -webkit-appearance: none;
+  touch-action: manipulation;
+  transition:
+    background-color var(--t-fast),
+    border-color var(--t-fast),
+    box-shadow var(--t-fast);
 }
-.auth__google:hover {
-  border-color: var(--primary);
+.auth__google:hover:not(:disabled) {
+  background: var(--bg-page);
+  border-color: var(--border-hover);
   box-shadow: var(--shadow-sm);
-  transform: translateY(-1px);
 }
+.auth__google:active:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+  box-shadow: none;
+}
+.auth__google:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px rgba(169, 75, 56, 0.22);
+}
+.auth__google:disabled {
+  opacity: 0.6;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+.auth__google-icon {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  display: block;
+}
+.auth__google-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.auth__google-spinner {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: auth-spin 640ms linear infinite;
+}
+@keyframes auth-spin {
+  to { transform: rotate(360deg); }
+}
+
 .auth__divider {
   display: flex;
   align-items: center;
   gap: var(--s-3);
-  margin: var(--s-4) 0;
+  margin: var(--s-5) 0;
   color: var(--text-muted);
   font-size: var(--fs-xs);
 }
@@ -163,14 +235,33 @@
   margin: 0;
 }
 
+.auth__mobile-brand {
+  display: none;
+  align-items: center;
+  color: var(--text);
+}
+.auth__mobile-brand:hover { text-decoration: none; }
+
+@media (max-width: 900px) {
+  .auth { grid-template-columns: 1fr; }
+  .auth__aside { display: none; }
+  .auth__mobile-brand { display: inline-flex; }
+}
+
 @media (max-width: 520px) {
   .auth__main { padding: var(--s-6) var(--s-4); justify-content: flex-start; }
   .auth__card { padding: var(--s-6) var(--s-5); }
+  .auth__google {
+    height: 52px;
+    gap: 10px;
+    padding: 0 var(--s-3);
+    font-size: var(--fs-base);
+  }
 }
 
 /* Password visibility toggle */
 .input-wrap { position: relative; display: flex; align-items: center; }
-.input-wrap .input { width: 100%; padding-right: 48px; }
+.input-wrap .input { width: 100%; padding-right: 54px; }
 .input-toggle {
   position: absolute;
   right: 4px;
