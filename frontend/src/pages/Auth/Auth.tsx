@@ -5,6 +5,7 @@ import { Field } from "../../components/forms/Field";
 import { InlineError } from "../../components/feedback/States";
 import { SkipLink } from "../../components/feedback/SkipLink";
 import { Logo } from "../../components/brand/Logo";
+import { diagnoseInternalError } from "../../services/authErrors";
 import "./Auth.css";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -23,7 +24,7 @@ function friendlyAuthError(e: unknown, fallback: string): string {
     "auth/network-request-failed": "Network problem — check your connection and try again.",
     "auth/weak-password": "Use at least 8 characters.",
     "auth/operation-not-allowed": "Email/password sign-in is disabled on this project's Firebase settings.",
-    "auth/internal-error": "Sign-in is unavailable on this app's Firebase project. Enable Email/Password and Google under Firebase Console → Build → Authentication → Sign-in method, then retry.",
+    "auth/internal-error": diagnoseInternalError(e),
     "auth/invalid-api-key": "The app's Firebase API key is invalid. Check the Firebase web configuration in the Vercel environment variables.",
     "auth/project-not-found": "The Firebase project in the app's configuration could not be found. Verify the Firebase project settings in Vercel.",
   };

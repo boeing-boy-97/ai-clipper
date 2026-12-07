@@ -11,6 +11,7 @@ import {
 } from "firebase/auth";
 import { auth, googleProvider, syncUserProfile } from "../firebase";
 import { setTokenProvider, setTokenRefresher, resetSessionGuard } from "./api";
+import { diagnoseInternalError } from "./authErrors";
 
 setTokenProvider(async () => (auth.currentUser ? auth.currentUser.getIdToken() : null));
 
@@ -54,9 +55,7 @@ function formatAuthError(error: unknown): Error {
           "Email/Password sign-in is not enabled in Firebase Authentication yet. Enable it in Firebase Console (Authentication → Sign-in method) or use Continue with Google.",
         );
       case "auth/internal-error":
-        return new Error(
-          "Sign-in is unavailable on this app's Firebase project. Enable Email/Password and Google under Firebase Console → Build → Authentication → Sign-in method, then retry.",
-        );
+        return new Error(diagnoseInternalError(error));
       case "auth/invalid-api-key":
         return new Error("The app's Firebase API key is invalid. Check the Firebase web configuration in the Vercel environment variables.");
       default:
