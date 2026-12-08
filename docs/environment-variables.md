@@ -92,6 +92,10 @@ Never commit real secret values to Git, logs, screenshots, or client-side bundle
 | `VISION_LAYOUT_PICKER` | No | No | `false` | Opt-in 12-frame `1024px` Gemini vision call choosing `crop` / `split` / `screencast` / `blur_bg` when `layout_mode=auto` (~3k tokens per source) |
 | `SUBTITLE_BAND_CHECK` | No | No | `false` | Opt-in 12-frame Gemini check that trims pre-existing burned-in bottom subtitles (max 25%) when captions are enabled |
 | `HOOK_GROUNDING` | No | No | `false` | Opt-in 3-frame Gemini call rewriting `screencast`/`blur_bg` clip hooks & titles to name what is visible on screen |
+| `TRANSCRIBE_PROVIDER` | No | No | `openai` | `free` (YouTube existing captions → local `faster-whisper` → Groq free tier), `youtube_captions` ($0 YouTube subs only), `local`, `groq`, or `openai` |
+| `FFMPEG_ENCODER` | No | No | `x264` | `x264` (CPU default), `auto` (probes `h264_nvenc` / `h264_videotoolbox` / `h264_vaapi`, falls back to `libx264`), `nvenc`, `videotoolbox`, or `vaapi` |
+| `SOURCE_CACHE_DIR` / `SOURCE_CACHE_HOURS` / `SOURCE_CACHE_MAX_GB` | No | No | `""` / `48` / `20` | Optional host-local TTL + LRU hard-link cache for downloaded YouTube sources (speeds up re-renders and avoids repeat downloads) |
+| `ALLOW_SILENT_VIDEO_CLIPS` | No | No | `true` | Allows scene-aligned visual clip picking for silent, gaming, music, or sparse-speech videos instead of failing with `No speech detected` |
 | `YOUTUBE_DOWNLOAD_ENABLED` | No | No | `false` | Set `true` to process authorized YouTube URLs (must match Render API) |
 | `YOUTUBE_MAX_HEIGHT` | No | No | `1080` | Max download height passed to `yt-dlp` |
 | `YOUTUBE_COOKIES_B64` / `YOUTUBE_COOKIES_FILE` | No | **Yes** | — | Optional Netscape cookies (base64 or file path) if datacenter IPs hit YouTube bot challenges on authorized videos |

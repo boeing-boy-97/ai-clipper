@@ -26,6 +26,7 @@ import { diagnoseRoutes } from "./routes/diagnose.routes.js";
 import { developerInternalRoutes, developerRoutes } from "./routes/developer.routes.js";
 import { studioRoutes } from "./routes/studio.routes.js";
 import { mcpRoutes } from "./routes/mcp.routes.js";
+import { toolsRoutes } from "./routes/tools.routes.js";
 
 /** OAuth callbacks arrive as top-level browser redirects; they authenticate via state. */
 const socialCors = cors({ origin: true, credentials: true });
@@ -129,6 +130,8 @@ export function buildApp() {
 
   const api = express.Router();
   api.use("/youtube", youtubeRoutes); // public metadata endpoints
+  api.use("/tools", toolsRoutes); // public zero-cost creator tools (rate-limited, no login)
+  api.use("/mcp", mcpRoutes); // alias so /api/v1/mcp and /mcp both resolve cleanly
   // Public Firebase Auth diagnostics — lets the frontend show the real cause of
   // auth/internal-error (the client SDK hides the underlying Identity Toolkit reason).
   api.use("/diagnose", diagnoseRoutes);

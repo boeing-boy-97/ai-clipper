@@ -115,14 +115,16 @@ test("MCP server registry enforces API-key scopes for read, write, and publish t
   assert.equal(hasMcpScope(sessionUser, "publish"), true);
 });
 
-test("schemas accept all 10 caption styles, screencast layout, punch-in, color grades & watermark", async () => {
+test("schemas accept all 11 caption styles, screencast/panel layouts, punch-in, color grades & watermark", async () => {
   const { CAPTION_STYLES, LAYOUT_MODES, renderSchema, settingsPatchSchema } = await import(
     "../dist/validators/schemas.js"
   );
-  assert.equal(CAPTION_STYLES.length, 10);
+  assert.equal(CAPTION_STYLES.length, 11);
   assert.ok(CAPTION_STYLES.includes("lime"));
   assert.ok(CAPTION_STYLES.includes("cinema_serif"));
+  assert.ok(CAPTION_STYLES.includes("cine"));
   assert.ok(LAYOUT_MODES.includes("screencast"));
+  assert.ok(LAYOUT_MODES.includes("panel"));
 
   const parsed = renderSchema.parse({
     caption_style: "lime",

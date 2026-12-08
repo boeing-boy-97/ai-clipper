@@ -1,0 +1,76 @@
+{
+  "name": "ClipForgeAI — Clip Ready & Notify (Free Webhook)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "clipforge-job-done",
+        "options": {}
+      },
+      "id": "wh-1",
+      "name": "ClipForge Webhook (job.completed)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 260]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.CLIPFORGE_API_URL}}/api/v1/projects/{{$json.body.project_id}}/clips/export",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.CLIPFORGE_API_KEY}}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "http-1",
+      "name": "Fetch Signed Clip Download Manifest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [520, 260]
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json.data || {};\nconst items = data.items || [];\nconst lines = items.map((c, i) => `${i + 1}. ${c.title} (${c.duration_seconds}s) — ${c.download_url || 'pending'}`);\nreturn [{ json: { project: data.project_name || 'Project', count: items.length, summary: `ClipForgeAI finished ${items.length} clips for ${data.project_name || 'your video'}:\\n\\n` + lines.join('\\n') } }];"
+      },
+      "id": "code-1",
+      "name": "Format Ready Notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [800, 260]
+    }
+  ],
+  "connections": {
+    "ClipForge Webhook (job.completed)": {
+      "main": [
+        [
+          {
+            "node": "Fetch Signed Clip Download Manifest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Signed Clip Download Manifest": {
+      "main": [
+        [
+          {
+            "node": "Format Ready Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": ["clipforgeai", "free", "shorts", "webhook"]
+}

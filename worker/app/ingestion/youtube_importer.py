@@ -8,7 +8,10 @@ import re
 from pathlib import Path
 from typing import Callable, Optional
 
+from app.ai.heatmap_signals import extract_youtube_heatmap
 from app.config import CONFIG
+from app.ingestion.source_cache import fetch_cached, store_cached
+from app.ingestion.yt_clients import is_rate_limit_error, live_not_ready, write_json_atomic
 
 log = logging.getLogger(__name__)
 
@@ -86,6 +89,12 @@ def download_youtube(
     import yt_dlp  # imported lazily so uploads never load yt-dlp
 
     dest_dir.mkdir(parents=True, exist_ok=True)
+    cached = fetch_cached(cleaned_id, dest_dir / "source.mp4")
+    if cached is not None:
+        if on_progress:
+            on_progress(1.0)
+        return cached
+
     template = str(dest_dir / "source.%(ext)s")
     max_h = CONFIG.youtube_max_height
     url = f"https://www.youtube.com/watch?v={cleaned_id}"
@@ -117,23 +126,43 @@ def download_youtube(
     log.info("downloading authorized YouTube video id=%s max_height=%d cookies=%s", cleaned_id, max_h, bool(cookie_path))
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=True)
+            info = ydl.extract_info(url, download=False)
             if not info:
                 raise ImportError_("YouTube returned no stream metadata for this video.", retryable=False)
+            if live_not_ready(info):
+                raise ImportError_(
+                    "This video is a live stream that is still on air or processing. "
+                    "Try again once the stream has ended and YouTube finishes converting it to VOD.",
+                    retryable=False,
+                )
+            heatmap = extract_youtube_heatmap(info)
+            if heatmap:
+                try:
+                    write_json_atomic(dest_dir / "source.heatmap.json", heatmap)
+                except OSError:
+                    pass
+            info = ydl.extract_info(url, download=True) or info
             filename = ydl.prepare_filename(info)
             mp4 = Path(filename).with_suffix(".mp4")
             result = mp4 if mp4.exists() else Path(filename)
             if not result.exists() or result.stat().st_size == 0:
                 raise ImportError_("Downloaded YouTube file is missing or empty.", retryable=True)
+            store_cached(cleaned_id, result)
             log.info(
-                "downloaded YouTube video id=%s size_mb=%.1f",
+                "downloaded YouTube video id=%s size_mb=%.1f heatmap_buckets=%d",
                 cleaned_id,
                 result.stat().st_size / (1024 * 1024),
+                len(heatmap),
             )
             return result
     except yt_dlp.utils.DownloadError as exc:
         msg = str(exc)
         low = msg.lower()
+        if is_rate_limit_error(msg):
+            raise ImportError_(
+                "YouTube temporarily rate-limited downloads from this host. Will retry automatically after cooldown.",
+                retryable=True,
+            ) from exc
         fatal = any(marker in low for marker in _FATAL_ERROR_MARKERS)
         if "sign in to confirm you're not a bot" in low or "confirm you\u2019re not a bot" in low:
             raise ImportError_(

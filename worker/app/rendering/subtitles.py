@@ -37,9 +37,11 @@ PRESETS = {
     "one_word":      ("DejaVu Sans", 88, "&H00FFFFFF", 6, 1, 5, 0),
     "lime":          ("DejaVu Sans", 72, "&H00FFFFFF", 5, 1, 2, 220),
     "cinema_serif":  ("DejaVu Serif", 60, "&H00F8F4EC", 3, 1, 2, 185),
+    # OpenShorts Pro Mode caption preset: clean sentence case, soft shadow, warm orange active word
+    "cine":          ("DejaVu Sans", 56, "&H33FFFFFF", 0, 1, 2, 195),
 }
 
-WORD_LEVEL_STYLES = frozenset({"word_pop", "hormozi", "pill", "one_word", "lime"})
+WORD_LEVEL_STYLES = frozenset({"word_pop", "hormozi", "pill", "one_word", "lime", "cine"})
 SAFE_CAPTION_STYLES = frozenset(PRESETS.keys())
 
 # Fonts we know are present in the worker image. Anything else falls back to DejaVu Sans
@@ -346,6 +348,7 @@ def write_ass(
     position: str = "bottom",
     hook_text: str | None = None,
     hook_duration: float = 3.5,
+    hook_margin_v_override: int | None = None,
     watermark_text: str | None = None,
     watermark_position: str = "top_right",
     clip_duration: float | None = None,
@@ -360,6 +363,8 @@ def write_ass(
     primary = hex_to_ass(text_color, preset_primary) if text_color else preset_primary
     if style == "lime":
         default_hi = "&H0000FFAA"  # bright neon lime-green in ASS BGR
+    elif style == "cine":
+        default_hi = "&H001F5AFF"  # warm cinema orange (#FF5A1F in ASS BGR)
     elif style in {"hormozi", "word_pop"}:
         default_hi = "&H0000F5FF"
     else:
@@ -378,7 +383,12 @@ def write_ass(
     border_style = 3 if use_box else 1
     back_colour = "&H9A000000" if style == "pill" else "&H80000000"
     hook_size = max(26, int(52 * scale))
-    hook_margin_v = max(24, int(115 * scale))
+    hook_margin_v = (
+        max(24, int(hook_margin_v_override))
+        if hook_margin_v_override is not None
+        else max(24, int(115 * scale))
+    )
+    shadow_depth = 3 if style == "cine" else 1
     wm_size = max(18, int(28 * scale))
     wm_align = {"top_left": 7, "top_right": 9, "bottom_left": 1, "bottom_right": 3}.get(
         (watermark_position or "top_right").strip().lower(), 9
@@ -394,7 +404,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{font_name},{size},{primary},&H00FFFFFF,&H00000000,{back_colour},{bold},0,0,0,100,100,0,0,{border_style},{outline if not use_box else 10 if style == 'pill' else 1},1,{align},80,80,{margin_v_px},1
+Style: Default,{font_name},{size},{primary},&H00FFFFFF,&H00000000,{back_colour},{bold},0,0,0,100,100,0,0,{border_style},{outline if not use_box else 10 if style == 'pill' else 1},{shadow_depth},{align},80,80,{margin_v_px},1
 Style: Hook,{font_name},{hook_size},&H00FFFFFF,&H00FFFFFF,&H00121212,&HCC121212,1,0,0,0,100,100,0,0,3,14,0,8,72,72,{hook_margin_v},1
 Style: Watermark,DejaVu Sans,{wm_size},&H66FFFFFF,&H66FFFFFF,&H99000000,&H00000000,1,0,0,0,100,100,0.6,0,1,2,0,{wm_align},{wm_margin},{wm_margin},{wm_margin},1
 

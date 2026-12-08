@@ -1,13 +1,19 @@
 import { Router } from "express";
 import { z } from "zod";
 import { env } from "../config/env.js";
-import { authenticate } from "../middleware/authenticate.js";
+import { authenticateMcp } from "../middleware/authenticate.js";
 import { rateLimit } from "../middleware/rateLimit.js";
-import { assertProjectOwner, getProjectDetail, listProjects } from "../services/projectService.js";
+import { assertProjectOwner, createProject, getProjectDetail, listProjects } from "../services/projectService.js";
 import { cancelJob, getJob, listJobs, retryJob } from "../services/jobService.js";
-import { getClip, getDownloadUrl, listUserClips } from "../services/clipService.js";
+import { getClip, getDownloadUrl, listUserClips, updateClip } from "../services/clipService.js";
 import { formatCaptions, rebaseCuesForClip, type CaptionFormat } from "../services/captionExportService.js";
-import { generateStudioChapters, generateStudioTitles } from "../services/studioService.js";
+import {
+  generateStudioChapters,
+  generateStudioDescription,
+  generateStudioTitles,
+  translateCaptionCues,
+} from "../services/studioService.js";
+import { computeAutoTrimEdl, type TranscriptSegment } from "../services/silenceTrimService.js";
 import { scheduleWeekBatch } from "../services/scheduleWeekService.js";
 import { supabaseAdmin } from "../config/supabase.js";
 
@@ -173,6 +179,60 @@ export const MCP_TOOLS: McpToolSpec[] = [
       required: ["clip_ids", "social_account_ids"],
     },
   },
+  {
+    name: "create_project",
+    description: "Create a new ClipForgeAI video project ready for upload or authorized YouTube import.",
+    requiredScope: "write",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", minLength: 1, maxLength: 120 },
+        youtube_url: { type: "string" },
+      },
+      required: ["name"],
+    },
+  },
+  {
+    name: "generate_studio_description",
+    description: "Generate a full SEO-ready YouTube description with summary, takeaways, chapters & hashtags.",
+    requiredScope: "read",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project_id: { type: "string", format: "uuid" },
+        language: { type: "string", maxLength: 16 },
+      },
+      required: ["project_id"],
+    },
+  },
+  {
+    name: "translate_clip_captions",
+    description: "Translate a clip's subtitles into 20+ languages (free via BYOK Gemini or local Ollama/Groq) in srt/vtt/txt/json.",
+    requiredScope: "read",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clip_id: { type: "string", format: "uuid" },
+        target_language: { type: "string", minLength: 2, maxLength: 16 },
+        format: { type: "string", enum: ["srt", "vtt", "txt", "json"], default: "srt" },
+      },
+      required: ["clip_id", "target_language"],
+    },
+  },
+  {
+    name: "auto_trim_clip_silences",
+    description: "Pro Mode: calculate dead-air jump-cut edit_segments from transcript word gaps (optionally saving to the clip).",
+    requiredScope: "write",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clip_id: { type: "string", format: "uuid" },
+        min_gap_seconds: { type: "number", minimum: 0.35, maximum: 3.0, default: 0.65 },
+        apply: { type: "boolean", default: false },
+      },
+      required: ["clip_id"],
+    },
+  },
 ];
 
 export function hasMcpScope(
@@ -326,6 +386,87 @@ async function executeMcpTool(
         privacy: parsed.privacy ?? "private",
       });
     }
+    case "create_project": {
+      const parsed = z
+        .object({
+          name: z.string().trim().min(1).max(120),
+          youtube_url: z.string().url().optional(),
+        })
+        .parse(args);
+      return createProject(user.id, { name: parsed.name, youtube_url: parsed.youtube_url ?? null });
+    }
+    case "generate_studio_description": {
+      const parsed = z
+        .object({ project_id: z.string().uuid(), language: z.string().max(16).optional() })
+        .parse(args);
+      const project = await assertProjectOwner(parsed.project_id, user.id);
+      const { data: tr } = await supabaseAdmin
+        .from("ac_transcripts")
+        .select("id, language")
+        .eq("project_id", parsed.project_id)
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (!tr) throw new Error("Transcript not available for this project yet");
+      const { data: segs } = await supabaseAdmin
+        .from("ac_transcript_segments")
+        .select("start_seconds, end_seconds, text")
+        .eq("transcript_id", tr.id)
+        .order("idx", { ascending: true });
+      return generateStudioDescription({
+        userId: user.id,
+        projectTitle: project.youtube_title || project.name || "Untitled video",
+        segments: (segs ?? []) as Array<{ start_seconds: number; end_seconds: number; text: string }>,
+        language: parsed.language ?? tr.language ?? "auto",
+      });
+    }
+    case "translate_clip_captions": {
+      const parsed = z
+        .object({
+          clip_id: z.string().uuid(),
+          target_language: z.string().trim().min(2).max(16),
+          format: z.enum(["srt", "vtt", "txt", "json"]).default("srt"),
+        })
+        .parse(args);
+      const clip = await getClip(parsed.clip_id, user.id);
+      const cues = rebaseCuesForClip(
+        (clip.segments ?? []) as Array<{ start_seconds: number; end_seconds: number; text: string; words?: null }>,
+        Number(clip.start_seconds ?? 0),
+        Number(clip.end_seconds ?? 0),
+        clip.caption_text,
+      );
+      const translated = await translateCaptionCues({
+        userId: user.id,
+        targetLanguage: parsed.target_language,
+        cues,
+      });
+      const formatted = formatCaptions(translated.cues, parsed.format as CaptionFormat, {
+        clipId: clip.id,
+        title: `${clip.title || "clip"}_${translated.target_language}`,
+      });
+      return { ...translated, format: parsed.format, body: formatted.body };
+    }
+    case "auto_trim_clip_silences": {
+      const parsed = z
+        .object({
+          clip_id: z.string().uuid(),
+          min_gap_seconds: z.number().min(0.35).max(3.0).optional(),
+          apply: z.boolean().optional(),
+        })
+        .parse(args);
+      const clip = await getClip(parsed.clip_id, user.id);
+      const result = computeAutoTrimEdl({
+        clipStart: Number(clip.start_seconds ?? 0),
+        clipEnd: Number(clip.end_seconds ?? 0),
+        segments: (clip.segments ?? []) as TranscriptSegment[],
+        minGapSeconds: parsed.min_gap_seconds,
+      });
+      if (parsed.apply && result.pauses_removed > 0) {
+        await updateClip(parsed.clip_id, user.id, { edit_segments: result.edit_segments });
+      }
+      return result;
+    }
     default:
       throw new Error(`Unhandled tool ${name}`);
   }
@@ -337,7 +478,7 @@ export const mcpRoutes = Router();
 mcpRoutes.get("/", (_req, res) => {
   res.json({
     name: "clipforgeai-mcp",
-    version: "1.0.0",
+    version: "1.1.0",
     protocol: "model-context-protocol",
     protocolVersion: PROTOCOL_VERSION,
     transport: "streamable-http",
@@ -347,8 +488,8 @@ mcpRoutes.get("/", (_req, res) => {
   });
 });
 
-/** JSON-RPC 2.0 Streamable-HTTP MCP endpoint (authenticated). */
-mcpRoutes.post("/", authenticate, rateLimit({ windowMs: 60_000, max: 60 }), async (req, res) => {
+/** JSON-RPC 2.0 Streamable-HTTP MCP endpoint (read-only keys permitted; per-tool scope checked inside). */
+mcpRoutes.post("/", authenticateMcp, rateLimit({ windowMs: 60_000, max: 60 }), async (req, res) => {
   const body = req.body as { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
   const id = body?.id ?? null;
 
@@ -367,7 +508,7 @@ mcpRoutes.post("/", authenticate, rateLimit({ windowMs: 60_000, max: 60 }), asyn
       result: {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "clipforgeai-mcp", version: "1.0.0" },
+        serverInfo: { name: "clipforgeai-mcp", version: "1.1.0" },
       },
     });
   }

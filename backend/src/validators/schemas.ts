@@ -12,12 +12,31 @@ export const CAPTION_STYLES = [
   "one_word",
   "lime",
   "cinema_serif",
+  "cine",
 ] as const;
 
-export const LAYOUT_MODES = ["crop", "blur_bg", "split", "screencast", "fit", "auto"] as const;
+export const LAYOUT_MODES = ["crop", "blur_bg", "split", "screencast", "panel", "fit", "auto"] as const;
 export const SPEAKER_CORNERS = ["auto", "bottom_right", "bottom_left", "top_right", "top_left", "center"] as const;
 export const COLOR_GRADES = ["none", "vibrant", "cinema", "warm", "crisp", "bw"] as const;
 export const WATERMARK_POSITIONS = ["top_left", "top_right", "bottom_left", "bottom_right"] as const;
+export const EDIT_EFFECT_TYPES = [
+  "zoom_in",
+  "zoom_pulse",
+  "punch_in",
+  "color_pop",
+  "bw_moment",
+  "flash",
+  "vignette",
+] as const;
+
+const editEffectSchema = z
+  .object({
+    type: z.enum(EDIT_EFFECT_TYPES),
+    start: z.number().min(0),
+    end: z.number().min(0.25),
+    strength: z.number().min(0.01).max(1.0).optional(),
+  })
+  .refine((e) => e.end > e.start, { message: "effect end must be after start" });
 
 const editSegmentSchema = z
   .object({
@@ -46,6 +65,9 @@ const settingsObject = z.object({
   target_lufs: z.number().min(-24).max(-10).default(-16),
   watermark_text: z.string().max(48).optional(),
   watermark_position: z.enum(WATERMARK_POSITIONS).default("top_right"),
+  remove_silences: z.boolean().default(false),
+  silence_threshold_db: z.number().min(-60).max(-15).default(-35),
+  min_silence_duration: z.number().min(0.25).max(3.0).default(0.65),
   source_start: z.number().min(0).nullable().optional(),
   source_end: z.number().min(1).nullable().optional(),
   language: z.string().min(1).default("auto"),
@@ -127,6 +149,10 @@ const renderStyleFields = {
   target_lufs: z.number().min(-24).max(-10).optional(),
   watermark_text: z.string().max(48).optional(),
   watermark_position: z.enum(WATERMARK_POSITIONS).optional(),
+  remove_silences: z.boolean().optional(),
+  silence_threshold_db: z.number().min(-60).max(-15).optional(),
+  min_silence_duration: z.number().min(0.25).max(3.0).optional(),
+  edit_effects: z.array(editEffectSchema).max(8).optional(),
 };
 
 export const clipPatchSchema = z.object({

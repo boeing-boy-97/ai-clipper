@@ -48,7 +48,8 @@ def _snap_to_boundaries(
 
 def validate(candidates: list[dict], *, segments: list[dict], duration: float,
              min_duration: float, max_duration: float, hard_max: float = 195.0,
-             scenes: list[float] | None = None) -> tuple[list[dict], list[dict]]:
+             scenes: list[float] | None = None,
+             allow_sparse_speech: bool = False) -> tuple[list[dict], list[dict]]:
     """Returns (valid, rejected). Rejections are kept for debugging/analytics."""
     valid: list[dict] = []
     rejected: list[dict] = []
@@ -91,7 +92,7 @@ def validate(candidates: list[dict], *, segments: list[dict], duration: float,
             continue
 
         excerpt = " ".join(s["text"] for s in segments if s["end"] > start and s["start"] < end)
-        if len(excerpt.split()) < 12:
+        if not allow_sparse_speech and len(excerpt.split()) < 12:
             reject(c, "too little speech in range")
             continue
 

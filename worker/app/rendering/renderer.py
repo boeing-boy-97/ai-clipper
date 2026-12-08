@@ -25,12 +25,16 @@ from app.rendering.effects import (
     audio_master_filter,
     clamp_subtitle_trim,
 )
+from app.rendering.edit_builder import build_edl_filter
+from app.rendering.encoder import video_encode_args
+from app.rendering.hook_placement import choose_margin_v
 from app.rendering.punch_in import (
     build_punch_in_filter,
     clamp_zoom,
     extract_audio_beats,
     extract_transcript_beats,
 )
+from app.rendering.silence_cutter import detect_speech_keep_segments, snap_segments
 from app.rendering.subtitles import (
     SAFE_CAPTION_STYLES,
     clip_segments,
@@ -102,6 +106,8 @@ def build_ffmpeg_command(
     punch_in_zoom: float = 1.12,
     audio_normalize: bool = True,
     target_lufs: float = -16.0,
+    edit_effects: list[dict] | None = None,
+    panel_centers: list[float] | None = None,
 ) -> tuple[list[str], float]:
     """Pure FFmpeg command builder so multi-layout, punch-in, effects & multi-segment graphs are unit-testable."""
     aspect_ratio = aspect_ratio if aspect_ratio in SAFE_ASPECTS else "9:16"
@@ -159,6 +165,7 @@ def build_ffmpeg_command(
         else:
             parts.append(f"{''.join(concat_inputs)}concat=n={len(multi)}:v=1:a=0[vcat]")
 
+        edl_vf, _ = build_edl_filter(edit_effects, duration=total_duration, width=w, height=h)
         layout_expr, is_complex = build_layout_graph(
             input_label="[vcat]",
             output_label="[vout]",
@@ -172,6 +179,8 @@ def build_ffmpeg_command(
             fade_edges=fade_edges,
             duration_seconds=total_duration,
             punch_in_filter=p_filter,
+            edl_filter=edl_vf,
+            panel_centers=panel_centers,
         )
         if is_complex:
             parts.append(layout_expr)
@@ -205,6 +214,7 @@ def build_ffmpeg_command(
         fade_edges=fade_edges,
         duration_seconds=duration,
     )
+    edl_vf, _ = build_edl_filter(edit_effects, duration=duration, width=w, height=h)
     layout_expr, is_complex = build_layout_graph(
         input_label="[0:v]",
         output_label="[vout]",
@@ -218,6 +228,8 @@ def build_ffmpeg_command(
         fade_edges=fade_edges,
         duration_seconds=duration,
         punch_in_filter=p_filter,
+        edl_filter=edl_vf,
+        panel_centers=panel_centers,
     )
 
     cmd = [
@@ -240,11 +252,10 @@ def build_ffmpeg_command(
 
 
 def _encode_args(*, has_audio: bool = True) -> list[str]:
-    args = [
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-        "-profile:v", "high", "-pix_fmt", "yuv420p",
-        "-r", "30",
-    ]
+    args = video_encode_args(
+        getattr(CONFIG, "ffmpeg_encoder", "x264"),
+        ffmpeg_bin=CONFIG.ffmpeg,
+    )
     if has_audio:
         args.extend(["-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2"])
     else:
@@ -291,6 +302,31 @@ def render_clip(
         watermark_pos = "top_right"
     punch_in_enabled = bool(opts.get("punch_in", False))
     punch_in_zoom = clamp_zoom(opts.get("punch_in_zoom"))
+    remove_silences = bool(opts.get("remove_silences", False))
+    edit_effects = opts.get("edit_effects") if isinstance(opts.get("edit_effects"), list) else None
+    panel_centers = opts.get("panel_centers") if isinstance(opts.get("panel_centers"), list) else None
+
+    # Pro Mode dead-air removal: only run when user hasn't supplied explicit manual edit_segments
+    if remove_silences and not edit_segments and has_audio:
+        detected_keep = detect_speech_keep_segments(
+            source,
+            clip_start=max(0.0, float(start)),
+            clip_end=float(end),
+            threshold_db=float(opts.get("silence_threshold_db") or -35.0),
+            min_silence_duration=float(opts.get("min_silence_duration") or 0.65),
+            ffmpeg_bin=CONFIG.ffmpeg,
+        )
+        if len(detected_keep) >= 2:
+            clip_words = [
+                w
+                for s in (segments or [])
+                for w in (s.get("words") or [])
+                if isinstance(w, dict) and "start" in w and "end" in w
+            ]
+            if clip_words:
+                detected_keep = snap_segments(detected_keep, clip_words)
+            if len(detected_keep) >= 2:
+                edit_segments = normalize_edit_segments(detected_keep)
 
     width, height = output_size(aspect_ratio)
     srt_path = dest.with_suffix(".srt")
@@ -321,11 +357,17 @@ def render_clip(
         srt_path.write_text("", encoding="utf-8")
 
     if need_ass:
-        # Place captions right on the horizontal seam for split & screencast layouts by default
-        default_pos = "seam" if layout_mode in {"split", "screencast"} else "bottom"
+        # Place captions right on the horizontal seam for split, screencast & panel layouts by default
+        is_seam_layout = layout_mode in {"split", "screencast", "panel"}
+        default_pos = "seam" if is_seam_layout else "bottom"
         chosen_pos = opts.get("position")
-        if not chosen_pos or (chosen_pos == "bottom" and layout_mode in {"split", "screencast"} and not opts.get("position_explicit")):
+        if not chosen_pos or (chosen_pos == "bottom" and is_seam_layout and not opts.get("position_explicit")):
             chosen_pos = default_pos
+        hook_mv = (
+            choose_margin_v(height, layout_mode=layout_mode, has_captions=bool(captions and cues))
+            if hook_text
+            else None
+        )
         ass_path = write_ass(
             cues if captions else [],
             dest.with_suffix(".ass"),
@@ -340,6 +382,7 @@ def render_clip(
             position=chosen_pos,
             hook_text=hook_text,
             hook_duration=hook_duration,
+            hook_margin_v_override=hook_mv,
             watermark_text=watermark_text,
             watermark_position=watermark_pos,
             clip_duration=expected_dur,
@@ -372,6 +415,8 @@ def render_clip(
         punch_in_zoom=punch_in_zoom,
         audio_normalize=audio_normalize,
         target_lufs=target_lufs,
+        edit_effects=edit_effects,
+        panel_centers=panel_centers,
     )
 
     dest.parent.mkdir(parents=True, exist_ok=True)

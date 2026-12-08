@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { fetchYoutubeMetadata, extractYoutubeId } from "../services/youtubeService.js";
+import { fetchYoutubeMetadata, extractYoutubeId, youtubeNonVideoReason } from "../services/youtubeService.js";
 import { validateYoutubeSchema } from "../validators/schemas.js";
 import { env } from "../config/env.js";
 import { rateLimit } from "../middleware/rateLimit.js";
@@ -12,6 +12,13 @@ const publicYoutubeLimit = rateLimit({ windowMs: 60_000, max: 30 });
 youtubeRoutes.post("/validate", publicYoutubeLimit, async (req, res, next) => {
   try {
     const { url } = validateYoutubeSchema.parse(req.body);
+    const nonVideo = youtubeNonVideoReason(url);
+    if (nonVideo) {
+      return res.status(400).json({
+        success: false,
+        error: { code: "not_a_single_video", message: `That link is ${nonVideo}.` },
+      });
+    }
     const id = extractYoutubeId(url);
     if (!id) return res.status(400).json({ success: false, error: { code: "invalid_url", message: "Not a supported YouTube URL" } });
     const meta = await fetchYoutubeMetadata(url);
