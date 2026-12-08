@@ -117,3 +117,54 @@ def heuristic_candidates(segments: list[dict], *, min_d: float, max_d: float, wa
         idx += 1
         cursor = window[-1]["end"] + 1.0
     return out
+
+
+def silent_video_candidates(
+    *,
+    duration: float,
+    min_d: float,
+    max_d: float,
+    wanted: int,
+    scenes: list[float] | None = None,
+    source_start: float | None = None,
+    source_end: float | None = None,
+) -> list[dict]:
+    """Scene-aligned / evenly spread candidates for silent, gaming, music, or sparse-speech videos.
+
+    Inspired by OpenShorts sparse-speech fallback — lets videos without speech still yield
+    clean vertical clips at $0.00 cost instead of crashing with 'No speech detected'.
+    """
+    lo = max(0.0, float(source_start)) if source_start is not None else 0.0
+    hi = min(float(duration), float(source_end)) if source_end is not None else float(duration)
+    span = hi - lo
+    if span < max(5.0, min(min_d, 10.0)):
+        return []
+
+    target = max(min(min_d, span), min(max_d, 30.0, span))
+    count = max(1, min(int(wanted), max(1, int(span // max(10.0, target * 0.85)))))
+    scene_pts = sorted(t for t in (scenes or []) if lo <= t <= hi - target)
+
+    out: list[dict] = []
+    step = (span - target) / max(1, count - 1) if count > 1 else 0.0
+    for i in range(count):
+        raw_s = lo + i * step
+        # Snap gently onto a nearby visual scene cut within ±4s when available
+        snapped = min(scene_pts, key=lambda t: abs(t - raw_s), default=raw_s)
+        cs = round(snapped if abs(snapped - raw_s) <= 4.0 else raw_s, 2)
+        ce = round(min(hi, cs + target), 2)
+        if ce - cs < 5.0:
+            continue
+        out.append({
+            "start": cs,
+            "end": ce,
+            "hook": f"Visual highlight {i + 1}",
+            "title": f"Highlight {i + 1}",
+            "reason": "Selected via sparse-speech visual/scene fallback (free mode)",
+            "category": "visual",
+            "transcript_excerpt": "",
+            "scores": {
+                "hook": 6.0, "clarity": 6.0, "standalone": 6.0,
+                "value": 5.5, "relevance": 5.5, "emotion": 5.5, "ending": 5.5,
+            },
+        })
+    return out

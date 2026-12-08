@@ -6,6 +6,41 @@ import logging
 log = logging.getLogger(__name__)
 
 
+def merge_continuation_words(words: list[dict]) -> list[dict]:
+    """Merge faster-whisper continuation fragments lacking a leading space onto the previous word.
+
+    Inspired by OpenShorts `subtitles.py`: prevents `"YouTube"` + `"-Kanal."` or `"don"` + `"'t"`
+    from turning into broken split caption tokens. Does not mutate inputs.
+    """
+    merged: list[dict] = []
+    for raw in words:
+        if not isinstance(raw, dict):
+            continue
+        tok = raw.get("word")
+        if merged and isinstance(tok, str) and tok and not tok.startswith(" "):
+            prev = merged[-1]
+            # Only glue punctuation/subword fragments when no leading space was emitted
+            if str(prev.get("word") or "") and not str(prev.get("word") or "").endswith(" "):
+                # If the stream had at least one leading-space token (faster-whisper convention), merge
+                prev["word"] = f"{prev['word']}{tok}"
+                if raw.get("end") is not None:
+                    prev["end"] = raw["end"]
+                continue
+        merged.append(dict(raw))
+    return merged
+
+
+def _maybe_merge_continuations(raw_words: list[dict] | None) -> list[dict]:
+    if not raw_words:
+        return []
+    # Only run leading-space continuation merge when tokens actually follow faster-whisper spacing
+    has_leading_space = any(
+        isinstance(w, dict) and isinstance(w.get("word"), str) and w["word"].startswith(" ")
+        for w in raw_words[1:]
+    )
+    return merge_continuation_words(raw_words) if has_leading_space else raw_words
+
+
 def _normalize_word(raw: dict, offset: float) -> dict | None:
     if not isinstance(raw, dict):
         return None
@@ -32,7 +67,7 @@ def merge(results: list[dict]) -> dict:
         language = payload.get("language") or language
 
         chunk_words = [
-            w for w in (_normalize_word(rw, offset) for rw in (payload.get("words") or [])) if w is not None
+            w for w in (_normalize_word(rw, offset) for rw in _maybe_merge_continuations(payload.get("words"))) if w is not None
         ]
         all_words.extend(chunk_words)
 

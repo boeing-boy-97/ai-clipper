@@ -526,18 +526,19 @@ export default function ApiIntegrations() {
             <Card
               className="mt-4"
               title="Connect an AI Agent (MCP Server)"
-              description="Use ClipForgeAI inside Claude Desktop, ChatGPT, Cursor, or n8n via Streamable-HTTP Model Context Protocol (JSON-RPC 2.0)."
+              description="Use ClipForgeAI inside Claude Desktop, ChatGPT, Cursor, or n8n via Streamable-HTTP or local Stdio Model Context Protocol (JSON-RPC 2.0)."
               actions={
                 <Button
                   size="sm"
                   variant="secondary"
                   onClick={() => {
-                    const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, "") || window.location.origin;
+                    const rawBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, "") || window.location.origin;
+                    const mcpOrigin = rawBase.replace(/\/api\/v1$/i, "");
                     const snippet = JSON.stringify(
                       {
                         mcpServers: {
                           clipforgeai: {
-                            url: `${apiBase}/mcp`,
+                            url: `${mcpOrigin}/mcp`,
                             headers: { Authorization: "Bearer YOUR_CF_LIVE_API_KEY" },
                           },
                         },
@@ -555,16 +556,17 @@ export default function ApiIntegrations() {
               <p className="text-sm text-secondary" style={{ marginTop: 0 }}>
                 Endpoint:{" "}
                 <code className="mono">
-                  {((import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, "") || "") + "/mcp"}
+                  {((import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, "").replace(/\/api\/v1$/i, "") || "") + "/mcp"}
                 </code>{" "}
-                · Authenticate with any scoped <code className="mono">cf_live_*</code> API key created above.
+                · Authenticate with any scoped <code className="mono">cf_live_*</code> API key created above (read-only keys work for read tools!).
               </p>
               <p className="hint" style={{ marginBottom: 8 }}>
-                <strong>12 agent tools exposed:</strong>{" "}
-                <code>list_projects</code>, <code>get_project</code>, <code>list_jobs</code>, <code>get_job</code>,{" "}
+                <strong>16 agent tools exposed:</strong>{" "}
+                <code>list_projects</code>, <code>create_project</code>, <code>get_project</code>, <code>list_jobs</code>, <code>get_job</code>,{" "}
                 <code>retry_job</code>, <code>cancel_job</code>, <code>list_clips</code>, <code>get_clip</code>,{" "}
-                <code>export_clip_captions</code>, <code>generate_studio_titles</code>,{" "}
-                <code>generate_studio_chapters</code>, <code>schedule_week_batch</code>.
+                <code>export_clip_captions</code>, <code>translate_clip_captions</code>, <code>auto_trim_clip_silences</code>,{" "}
+                <code>generate_studio_titles</code>, <code>generate_studio_chapters</code>,{" "}
+                <code>generate_studio_description</code>, <code>schedule_week_batch</code>.
               </p>
               <pre
                 className="mono"
@@ -580,13 +582,17 @@ export default function ApiIntegrations() {
               >{`{
   "mcpServers": {
     "clipforgeai": {
-      "url": "${((import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, "") || "https://your-api-host")}/mcp",
+      "url": "${((import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/+$/, "").replace(/\/api\/v1$/i, "") || "https://your-api-host")}/mcp",
       "headers": {
         "Authorization": "Bearer YOUR_CF_LIVE_API_KEY"
       }
     }
   }
 }`}</pre>
+              <p className="hint" style={{ marginTop: 10, marginBottom: 0 }}>
+                <strong>Local Stdio MCP (Claude Code / Cursor):</strong>{" "}
+                <code className="mono">claude mcp add clipforgeai -- python3 cli/mcp_stdio.py</code>
+              </p>
             </Card>
 
             {!isOwner && (

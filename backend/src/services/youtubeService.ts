@@ -3,6 +3,54 @@ import { badRequest } from "../utils/errors.js";
 
 const YT_ID = /^[A-Za-z0-9_-]{11}$/;
 
+const NON_VIDEO_SEGMENTS: Record<string, string> = {
+  results: "a search results page, not a single video",
+  playlist: "a playlist, not a video — open one video inside it and paste that link",
+  hashtag: "a hashtag page, not a video — open one video and paste that link",
+  channel: "a channel page, not a single video",
+  c: "a channel page, not a single video",
+  user: "a channel page, not a single video",
+  feed: "a YouTube feed page with no single video",
+  gaming: "a YouTube category page, not a video",
+  podcasts: "a YouTube podcasts hub page, not a video",
+  playables: "a YouTube playables page, not a video",
+};
+
+/**
+ * Returns a specific human-readable reason when a YouTube URL points to a non-video
+ * page (channel, playlist, search results, @handle, hashtag, feed), or `null` otherwise.
+ * Inspired by OpenShorts `yt_clients.youtube_non_video_reason`.
+ */
+export function youtubeNonVideoReason(input: string): string | null {
+  const raw = (input ?? "").trim();
+  if (!raw || YT_ID.test(raw)) return null;
+  let u: URL;
+  try {
+    u = new URL(raw.startsWith("http") ? raw : `https://${raw}`);
+  } catch {
+    return null;
+  }
+  const host = u.hostname.replace(/^www\.|^m\./, "").toLowerCase();
+  if (host === "youtu.be") {
+    return u.pathname.replace(/^\/+|\/+$/g, "") ? null : "a youtu.be link without a video ID";
+  }
+  if (!["youtube.com", "youtube-nocookie.com", "music.youtube.com"].includes(host)) {
+    return null;
+  }
+  const segs = u.pathname.split("/").filter(Boolean);
+  if (segs.length === 0) return "the YouTube homepage, not a video link";
+  const first = segs[0].toLowerCase();
+  if (first === "watch" || first === "watch_popup") {
+    return u.searchParams.get("v") ? null : "a watch page missing a video ID (?v=...)";
+  }
+  if (["shorts", "embed", "live", "v", "e", "clip"].includes(first)) {
+    return segs.length > 1 ? null : `a /${first} link without a video ID`;
+  }
+  if (first.startsWith("@")) return "a YouTube channel handle, not a single video";
+  if (first in NON_VIDEO_SEGMENTS) return NON_VIDEO_SEGMENTS[first];
+  return "a YouTube page that is not a single video — open a specific video and paste its link";
+}
+
 /** Accepts watch URLs, youtu.be, shorts, embed, live and naked IDs. Returns the 11-char ID or null. */
 export function extractYoutubeId(input: string): string | null {
   const raw = input.trim();

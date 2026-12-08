@@ -54,17 +54,100 @@ function formatChapterTimestamp(seconds: number): string {
   return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
 }
 
-async function resolveGeminiKey(userId: string): Promise<{ apiKey: string; model: string } | null> {
+async function resolveGeminiKey(userId: string | null): Promise<{ apiKey: string; model: string } | null> {
   const envKey = (process.env.GEMINI_API_KEY ?? "").trim();
   const model = (process.env.GEMINI_MODEL ?? "gemini-2.5-flash").trim() || "gemini-2.5-flash";
-  try {
-    const cred = await resolveCredential(userId, "gemini");
-    if (cred?.secret) return { apiKey: cred.secret, model };
-  } catch {
-    // Fall through to platform env key
+  if (userId) {
+    try {
+      const cred = await resolveCredential(userId, "gemini");
+      if (cred?.secret) return { apiKey: cred.secret, model };
+    } catch {
+      // Fall through to platform env key
+    }
   }
   if (envKey) return { apiKey: envKey, model };
   return null;
+}
+
+/** Optional FREE OpenAI-compatible local/cloud LLM (Ollama, LM Studio, vLLM, Groq, OpenRouter). */
+function resolveCompatLlm(): { baseUrl: string; apiKey: string; model: string } | null {
+  const baseUrl = (process.env.LLM_BASE_URL ?? "").trim().replace(/\/+$/, "");
+  if (!baseUrl) return null;
+  const apiKey = (process.env.LLM_API_KEY ?? "").trim();
+  const model = (process.env.LLM_MODEL ?? "llama3.1:8b").trim() || "llama3.1:8b";
+  return { baseUrl, apiKey, model };
+}
+
+function extractBalancedJson<T>(raw: string): T | null {
+  const trimmed = raw.trim();
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    const start = trimmed.indexOf("{");
+    const end = trimmed.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(trimmed.slice(start, end + 1)) as T;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+async function callCompatLlmJson<T>(
+  cfg: { baseUrl: string; apiKey: string; model: string },
+  prompt: string,
+): Promise<T | null> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 35_000);
+  try {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (cfg.apiKey) headers.authorization = `Bearer ${cfg.apiKey}`;
+    const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model: cfg.model,
+        temperature: 0.5,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: "Return strictly valid JSON only, with no markdown fences." },
+          { role: "user", content: prompt },
+        ],
+      }),
+      signal: ctrl.signal,
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const content = body.choices?.[0]?.message?.content;
+    return content ? extractBalancedJson<T>(content) : null;
+  } catch (err) {
+    logger.warn({ err }, "studio openai-compatible llm request error");
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callStudioLlmJson<T>(
+  userId: string | null,
+  prompt: string,
+): Promise<{ data: T | null; model: string | null; attempted: boolean }> {
+  const gemini = await resolveGeminiKey(userId);
+  if (gemini) {
+    const data = await callGeminiJson<T>(gemini.apiKey, gemini.model, prompt);
+    if (data) return { data, model: gemini.model, attempted: true };
+  }
+  const compat = resolveCompatLlm();
+  if (compat) {
+    const data = await callCompatLlmJson<T>(compat, prompt);
+    return { data, model: compat.model, attempted: true };
+  }
+  return { data: null, model: gemini?.model ?? null, attempted: Boolean(gemini) };
 }
 
 async function callGeminiJson<T>(apiKey: string, model: string, prompt: string): Promise<T | null> {
@@ -155,7 +238,7 @@ export function buildDeterministicTitles(baseTitle: string, transcript: string):
 }
 
 export async function generateStudioTitles(input: {
-  userId: string;
+  userId: string | null;
   projectTitle: string;
   transcript: string;
   language?: string;
@@ -163,16 +246,6 @@ export async function generateStudioTitles(input: {
   previousTitles?: string[];
 }): Promise<StudioTitlesResult> {
   const excerpt = input.transcript.slice(0, 6000);
-  const creds = await resolveGeminiKey(input.userId);
-  if (!creds) {
-    return {
-      source: "deterministic_fallback",
-      model: null,
-      options: buildDeterministicTitles(input.projectTitle, excerpt),
-      note: "No Gemini API key configured — showing transcript-derived fallback titles (configure GEMINI_API_KEY or add your key in API Integrations for AI brainstorming).",
-    };
-  }
-
   const refineBlock = input.refinementPrompt
     ? `\nRefinement instruction from creator: ${JSON.stringify(input.refinementPrompt.slice(0, 300))}\nPrevious titles to improve on: ${JSON.stringify((input.previousTitles ?? []).slice(0, 10))}\n`
     : "";
@@ -193,19 +266,26 @@ ${refineBlock}
 Return strictly JSON:
 {"options": [{"title": "...", "thumbnail_text": "2-4 WORDS", "angle": "Curiosity", "score": 8.9}]}`;
 
-  const raw = await callGeminiJson<{ options?: Array<Record<string, unknown>> }>(
-    creds.apiKey,
-    creds.model,
-    prompt,
-  );
+  const llm = await callStudioLlmJson<{ options?: Array<Record<string, unknown>> }>(input.userId, prompt);
+  if (!llm.attempted) {
+    return {
+      source: "deterministic_fallback",
+      model: null,
+      options: buildDeterministicTitles(input.projectTitle, excerpt),
+      note: "No Gemini or free local LLM configured — showing transcript-derived fallback titles (configure GEMINI_API_KEY or LLM_BASE_URL for AI brainstorming).",
+    };
+  }
+  const raw = llm.data;
   if (!raw || !Array.isArray(raw.options) || raw.options.length === 0) {
     return {
       source: "deterministic_fallback",
-      model: creds.model,
+      model: llm.model,
       options: buildDeterministicTitles(input.projectTitle, excerpt),
-      note: "Gemini did not return structured titles — showing transcript-derived fallback options.",
+      note: "LLM did not return structured titles — showing transcript-derived fallback options.",
     };
   }
+
+  const creds = { model: llm.model ?? "unknown" };
 
   const seen = new Set<string>();
   const options: TitleOption[] = [];
@@ -269,17 +349,6 @@ export async function generateStudioChapters(input: {
     return { source: "deterministic_fallback", model: null, chapters: [], formatted: "" };
   }
 
-  const creds = await resolveGeminiKey(input.userId);
-  if (!creds) {
-    const chapters = buildDeterministicChapters(input.segments, maxChapters);
-    return {
-      source: "deterministic_fallback",
-      model: null,
-      chapters,
-      formatted: chapters.map((c) => `${c.timestamp} ${c.title}`).join("\n"),
-    };
-  }
-
   // Sample evenly down to <= 120 lines so long transcripts stay compact
   const stride = Math.max(1, Math.ceil(input.segments.length / 120));
   const transcriptLines = input.segments
@@ -301,20 +370,21 @@ ${transcriptLines}
 
 Return strictly JSON: {"chapters": [{"start_seconds": 0, "title": "Intro"}]}`;
 
-  const raw = await callGeminiJson<{ chapters?: Array<{ start_seconds?: unknown; title?: unknown }> }>(
-    creds.apiKey,
-    creds.model,
+  const llm = await callStudioLlmJson<{ chapters?: Array<{ start_seconds?: unknown; title?: unknown }> }>(
+    input.userId || null,
     prompt,
   );
-  if (!raw || !Array.isArray(raw.chapters) || raw.chapters.length === 0) {
+  const raw = llm.data;
+  if (!llm.attempted || !raw || !Array.isArray(raw.chapters) || raw.chapters.length === 0) {
     const chapters = buildDeterministicChapters(input.segments, maxChapters);
     return {
       source: "deterministic_fallback",
-      model: creds.model,
+      model: llm.model,
       chapters,
       formatted: chapters.map((c) => `${c.timestamp} ${c.title}`).join("\n"),
     };
   }
+  const creds = { model: llm.model ?? "unknown" };
 
   const cleaned: ChapterItem[] = [];
   for (const item of raw.chapters) {
@@ -344,5 +414,335 @@ Return strictly JSON: {"chapters": [{"start_seconds": 0, "title": "Intro"}]}`;
     model: creds.model,
     chapters: cleaned,
     formatted: cleaned.map((c) => `${c.timestamp} ${c.title}`).join("\n"),
+  };
+}
+
+/** Supported languages for 100% free multi-language caption translation (zero ElevenLabs cost). */
+export const SUPPORTED_TRANSLATION_LANGUAGES = [
+  { code: "en", label: "English" },
+  { code: "hi", label: "Hindi (हिन्दी)" },
+  { code: "mr", label: "Marathi (मराठी)" },
+  { code: "es", label: "Spanish (Español)" },
+  { code: "fr", label: "French (Français)" },
+  { code: "de", label: "German (Deutsch)" },
+  { code: "pt", label: "Portuguese (Português)" },
+  { code: "it", label: "Italian (Italiano)" },
+  { code: "ar", label: "Arabic (العربية)" },
+  { code: "ja", label: "Japanese (日本語)" },
+  { code: "ko", label: "Korean (한국어)" },
+  { code: "zh", label: "Chinese (中文)" },
+  { code: "ru", label: "Russian (Русский)" },
+  { code: "tr", label: "Turkish (Türkçe)" },
+  { code: "id", label: "Indonesian (Bahasa)" },
+  { code: "bn", label: "Bengali (বাংলা)" },
+  { code: "ta", label: "Tamil (தமிழ்)" },
+  { code: "te", label: "Telugu (తెలుగు)" },
+  { code: "nl", label: "Dutch (Nederlands)" },
+  { code: "pl", label: "Polish (Polski)" },
+] as const;
+
+export type StudioDescriptionResult = {
+  source: "ai" | "deterministic_fallback";
+  model: string | null;
+  description: string;
+  summary: string;
+  takeaways: string[];
+  hashtags: string[];
+  chapters: ChapterItem[];
+};
+
+/** Generate a complete SEO-ready YouTube description with chapters, key takeaways & hashtags. */
+export async function generateStudioDescription(input: {
+  userId: string | null;
+  projectTitle: string;
+  segments: Array<{ start_seconds: number; end_seconds: number; text: string }>;
+  language?: string;
+}): Promise<StudioDescriptionResult> {
+  const chaptersRes = await generateStudioChapters({
+    userId: input.userId ?? "",
+    projectTitle: input.projectTitle,
+    segments: input.segments,
+    maxChapters: 8,
+  });
+  const excerpt = input.segments
+    .slice(0, 120)
+    .map((s) => s.text.trim())
+    .filter(Boolean)
+    .join(" ")
+    .slice(0, 5000);
+
+  const fallbackSummary = excerpt
+    ? `${input.projectTitle.trim()} — ${excerpt.split(/(?<=[.!?])\s+/).slice(0, 2).join(" ").slice(0, 260)}`
+    : `${input.projectTitle.trim()} — full breakdown and key highlights.`;
+  const fallbackTakeaways = chaptersRes.chapters.slice(0, 4).map((c) => `${c.title} (${c.timestamp})`);
+  const tagWords = `${input.projectTitle} ${excerpt}`
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !["this", "that", "with", "from", "your", "have", "about", "there", "their", "what", "when", "they"].includes(w));
+  const fallbackTags = Array.from(new Set(["shorts", "youtube", ...tagWords])).slice(0, 8).map((w) => `#${w}`);
+
+  const buildText = (summary: string, takeaways: string[], tags: string[]) => {
+    const parts = [summary.trim()];
+    if (takeaways.length) {
+      parts.push("Key takeaways:\n" + takeaways.map((t) => `• ${t}`).join("\n"));
+    }
+    if (chaptersRes.formatted) {
+      parts.push("Chapters:\n" + chaptersRes.formatted);
+    }
+    if (tags.length) parts.push(tags.join(" "));
+    return parts.join("\n\n");
+  };
+
+  const prompt = `Write a concise, engaging, honest YouTube video description based strictly on this title and transcript (${input.language || "auto"}).
+Title: ${JSON.stringify(input.projectTitle.slice(0, 160))}
+Transcript excerpt: ${excerpt || "(none)"}
+Return strictly JSON:
+{"summary": "2 crisp sentences (<= 280 chars)", "takeaways": ["3 to 5 bullet points without leading symbols"], "hashtags": ["#tag1", "#tag2", "#tag3", "#tag4", "#tag5"]}`;
+
+  const llm = await callStudioLlmJson<{ summary?: unknown; takeaways?: unknown; hashtags?: unknown }>(
+    input.userId,
+    prompt,
+  );
+  if (llm.data && typeof llm.data.summary === "string" && llm.data.summary.trim()) {
+    const summary = llm.data.summary.trim().slice(0, 400);
+    const takeaways = Array.isArray(llm.data.takeaways)
+      ? llm.data.takeaways.map((x) => String(x ?? "").replace(/^[•\-*]\s*/, "").trim()).filter(Boolean).slice(0, 6)
+      : fallbackTakeaways;
+    const hashtags = Array.isArray(llm.data.hashtags)
+      ? llm.data.hashtags
+          .map((x) => String(x ?? "").trim().replace(/\s+/g, ""))
+          .filter(Boolean)
+          .map((x) => (x.startsWith("#") ? x : `#${x}`))
+          .slice(0, 10)
+      : fallbackTags;
+    return {
+      source: "ai",
+      model: llm.model,
+      summary,
+      takeaways,
+      hashtags,
+      chapters: chaptersRes.chapters,
+      description: buildText(summary, takeaways, hashtags),
+    };
+  }
+
+  return {
+    source: "deterministic_fallback",
+    model: llm.model,
+    summary: fallbackSummary,
+    takeaways: fallbackTakeaways,
+    hashtags: fallbackTags,
+    chapters: chaptersRes.chapters,
+    description: buildText(fallbackSummary, fallbackTakeaways, fallbackTags),
+  };
+}
+
+/** 100% free multi-language subtitle cue translation via BYOK Gemini or local Ollama/Groq. */
+export async function translateCaptionCues(input: {
+  userId: string | null;
+  targetLanguage: string;
+  cues: Array<{ index?: number; start: number; end: number; text: string }>;
+}): Promise<{
+  source: "ai" | "deterministic_fallback";
+  model: string | null;
+  target_language: string;
+  cues: Array<{ index: number; start: number; end: number; text: string }>;
+  note?: string;
+}> {
+  const target = input.targetLanguage.trim().toLowerCase();
+  const langLabel =
+    SUPPORTED_TRANSLATION_LANGUAGES.find((l) => l.code === target)?.label ?? input.targetLanguage.trim();
+
+  if (!input.cues.length) {
+    return { source: "deterministic_fallback", model: null, target_language: target, cues: [] };
+  }
+
+  const bounded = input.cues.slice(0, 160).map((c, idx) => ({
+    index: c.index ?? idx + 1,
+    start: c.start,
+    end: c.end,
+    text: c.text,
+  }));
+  const indexed = bounded.map((c, idx) => ({ i: idx, t: c.text }));
+  const prompt = `Translate each subtitle cue into ${langLabel} (code: ${target}).
+Keep translations concise for mobile video captions, preserve meaning and tone, and return the EXACT same number of items and indices.
+Input JSON:
+${JSON.stringify(indexed)}
+Return strictly JSON: {"lines": [{"i": 0, "t": "translated text"}]}`;
+
+  const llm = await callStudioLlmJson<{ lines?: Array<{ i?: unknown; t?: unknown }> }>(input.userId, prompt);
+  if (!llm.attempted) {
+    return {
+      source: "deterministic_fallback",
+      model: null,
+      target_language: target,
+      cues: bounded,
+      note: "Configure a free Gemini key (API Integrations) or local Ollama (LLM_BASE_URL) to translate captions automatically. Original cues preserved unchanged.",
+    };
+  }
+  const translatedMap = new Map<number, string>();
+  for (const row of llm.data?.lines ?? []) {
+    const idx = Number(row?.i);
+    const txt = String(row?.t ?? "").replace(/\s+/g, " ").trim();
+    if (Number.isInteger(idx) && idx >= 0 && idx < bounded.length && txt) {
+      translatedMap.set(idx, txt);
+    }
+  }
+  if (translatedMap.size === 0) {
+    return {
+      source: "deterministic_fallback",
+      model: llm.model,
+      target_language: target,
+      cues: bounded,
+      note: "LLM did not return translated lines — original cues preserved unchanged.",
+    };
+  }
+  return {
+    source: "ai",
+    model: llm.model,
+    target_language: target,
+    cues: bounded.map((c, idx) => ({
+      index: c.index,
+      start: c.start,
+      end: c.end,
+      text: translatedMap.get(idx) ?? c.text,
+    })),
+  };
+}
+
+export type ShortScriptBeat = {
+  section: string;
+  start_seconds: number;
+  end_seconds: number;
+  spoken_line: string;
+  visual_note: string;
+  on_screen_text: string;
+};
+
+export type ShortScriptResult = {
+  source: "ai" | "deterministic_fallback";
+  model: string | null;
+  title: string;
+  hook_line: string;
+  duration_seconds: number;
+  beats: ShortScriptBeat[];
+  full_voiceover: string;
+};
+
+/** 100% free short-form UGC / Reels / Shorts script builder (no paid video-actor SaaS needed). */
+export async function generateShortScript(input: {
+  userId: string | null;
+  topic: string;
+  audience?: string;
+  tone?: string;
+  durationSeconds?: number;
+  cta?: string;
+}): Promise<ShortScriptResult> {
+  const dur = Math.max(15, Math.min(90, Math.round(input.durationSeconds ?? 30)));
+  const topic = input.topic.trim().slice(0, 200);
+  const audience = (input.audience ?? "").trim().slice(0, 120) || "creators and builders";
+  const tone = (input.tone ?? "energetic").trim();
+  const cta = (input.cta ?? "").trim().slice(0, 120) || "Save this and try it on your next video.";
+
+  const t1 = Math.round(dur * 0.13);
+  const t2 = Math.round(dur * 0.36);
+  const t3 = Math.round(dur * 0.72);
+  const t4 = Math.round(dur * 0.88);
+
+  const fallbackBeats: ShortScriptBeat[] = [
+    {
+      section: "Hook",
+      start_seconds: 0,
+      end_seconds: t1,
+      spoken_line: `Stop scrolling — here is the fastest way to nail ${topic}.`,
+      visual_note: "Tight talking-head crop, punch-in zoom on first phrase.",
+      on_screen_text: "WAIT FOR THIS",
+    },
+    {
+      section: "Problem",
+      start_seconds: t1,
+      end_seconds: t2,
+      spoken_line: `Most ${audience} waste hours doing this manually and still miss the payoff.`,
+      visual_note: "Quick cut or B-roll showing the slow workflow.",
+      on_screen_text: "THE OLD WAY",
+    },
+    {
+      section: "Solution / Demo",
+      start_seconds: t2,
+      end_seconds: t3,
+      spoken_line: `Instead, simplify ${topic} into one repeatable step so every output stays sharp and consistent.`,
+      visual_note: "Screencast layout: full-width demo on top, webcam bottom.",
+      on_screen_text: "STEP BY STEP",
+    },
+    {
+      section: "Payoff",
+      start_seconds: t3,
+      end_seconds: t4,
+      spoken_line: `You get clean, ready-to-post results in minutes at zero extra cost.`,
+      visual_note: "Side-by-side before/after comparison.",
+      on_screen_text: "ZERO COST",
+    },
+    {
+      section: "CTA",
+      start_seconds: t4,
+      end_seconds: dur,
+      spoken_line: cta,
+      visual_note: "Eye-contact close-up, fade out gently.",
+      on_screen_text: "TRY IT NOW",
+    },
+  ];
+
+  const prompt = `Write a punchy ${dur}-second vertical short-form video script (YouTube Shorts / Reels / TikTok).
+Topic/Product: ${JSON.stringify(topic)}
+Target audience: ${JSON.stringify(audience)}
+Tone: ${tone}
+CTA: ${JSON.stringify(cta)}
+Return strictly JSON:
+{
+  "title": "short working title",
+  "hook_line": "scroll-stopping first sentence",
+  "beats": [
+    {"section": "Hook|Problem|Demo|Payoff|CTA", "start_seconds": 0, "end_seconds": 4, "spoken_line": "...", "visual_note": "...", "on_screen_text": "2-4 CAPS"}
+  ]
+}`;
+
+  const llm = await callStudioLlmJson<{
+    title?: unknown;
+    hook_line?: unknown;
+    beats?: Array<Record<string, unknown>>;
+  }>(input.userId, prompt);
+
+  if (llm.data && Array.isArray(llm.data.beats) && llm.data.beats.length >= 3) {
+    const beats: ShortScriptBeat[] = llm.data.beats.slice(0, 8).map((b, i) => ({
+      section: String(b.section ?? `Beat ${i + 1}`).slice(0, 32),
+      start_seconds: Math.max(0, Math.round(Number(b.start_seconds ?? 0))),
+      end_seconds: Math.max(1, Math.min(dur, Math.round(Number(b.end_seconds ?? dur)))),
+      spoken_line: String(b.spoken_line ?? "").trim().slice(0, 320),
+      visual_note: String(b.visual_note ?? "").trim().slice(0, 200),
+      on_screen_text: clampThumbText(String(b.on_screen_text ?? "")),
+    })).filter((b) => b.spoken_line);
+
+    if (beats.length >= 3) {
+      return {
+        source: "ai",
+        model: llm.model,
+        title: clampTitle(String(llm.data.title ?? topic)),
+        hook_line: String(llm.data.hook_line ?? beats[0].spoken_line).trim().slice(0, 180),
+        duration_seconds: dur,
+        beats,
+        full_voiceover: beats.map((b) => b.spoken_line).join(" "),
+      };
+    }
+  }
+
+  return {
+    source: "deterministic_fallback",
+    model: llm.model,
+    title: clampTitle(`${topic} (${dur}s Short)`),
+    hook_line: fallbackBeats[0].spoken_line,
+    duration_seconds: dur,
+    beats: fallbackBeats,
+    full_voiceover: fallbackBeats.map((b) => b.spoken_line).join(" "),
   };
 }

@@ -449,6 +449,7 @@ export default function NewAutomation() {
                   <option value="pill">Pill highlight</option>
                   <option value="one_word">One word punch</option>
                   <option value="cinema_serif">Cinema serif</option>
+                  <option value="cine">Cine orange (Pro mode)</option>
                   <option value="clean">Clean</option>
                   <option value="minimal">Minimal</option>
                   <option value="large_social">Large social</option>
@@ -474,6 +475,7 @@ export default function NewAutomation() {
                   <option value="auto">Auto (AI vision / speaker detection)</option>
                   <option value="screencast">Screencast (full slides top + speaker cam bottom)</option>
                   <option value="split">Dual-speaker split screen (captions on seam)</option>
+                  <option value="panel">Panel 2×2 grid (3–4 person podcast / debate)</option>
                   <option value="blur_bg">Blurred background (fit inside 9:16)</option>
                   <option value="fit">Letterbox fit (no crop)</option>
                 </select>
@@ -517,6 +519,14 @@ export default function NewAutomation() {
                 />
               </Field>
             </div>
+
+            <Field label="Pro Mode: auto-remove dead air / silences" htmlFor="remove-silences" hint="Cuts long silent pauses (>0.65s) with word-boundary snapping right inside FFmpeg — 100% free.">
+              <select id="remove-silences" className="select" value={settings.remove_silences ? "on" : "off"}
+                onChange={(e) => setSettings({ ...settings, remove_silences: e.target.value === "on" })}>
+                <option value="off">Off (keep natural pacing)</option>
+                <option value="on">On (tighten silent pauses with jump cuts)</option>
+              </select>
+            </Field>
 
             <div className="grid grid--2">
               <Field label="Analyze from (seconds, optional)" htmlFor="src-start" hint="Skip intros on long streams or podcasts.">

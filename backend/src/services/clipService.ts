@@ -9,6 +9,7 @@ const STYLE_KEYS = [
   "layout_mode", "speaker_corner", "auto_reframe", "hook_text", "hook_duration", "edit_segments",
   "punch_in", "punch_in_zoom", "color_grade", "fade_edges", "source_subtitle_trim",
   "audio_normalize", "target_lufs", "watermark_text", "watermark_position",
+  "remove_silences", "silence_threshold_db", "min_silence_duration", "edit_effects",
 ] as const;
 
 export function splitStyleFields(patch: Record<string, unknown>) {

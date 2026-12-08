@@ -4,6 +4,7 @@ import { clipPatchSchema, renderSchema } from "../validators/schemas.js";
 import { deleteClip, getClip, getDownloadUrl, listUserClips, updateClip } from "../services/clipService.js";
 import { createRenderJob } from "../services/jobService.js";
 import { formatCaptions, rebaseCuesForClip, type CaptionFormat } from "../services/captionExportService.js";
+import { computeAutoTrimEdl, type TranscriptSegment } from "../services/silenceTrimService.js";
 import { rateLimit } from "../middleware/rateLimit.js";
 
 export const clipRoutes = Router();
@@ -65,6 +66,31 @@ clipRoutes.get("/:id/captions", async (req, res, next) => {
     res.setHeader("Content-Type", out.contentType);
     res.setHeader("Content-Disposition", `attachment; filename="${safeName}.${out.extension}"`);
     res.send(out.body);
+  } catch (e) { next(e); }
+});
+
+/** Pro Mode 1-click pause remover: computes source-absolute jump-cut `edit_segments` from transcript gaps. */
+clipRoutes.post("/:id/auto-trim-silences", rateLimit({ windowMs: 60_000, max: 30 }), async (req, res, next) => {
+  try {
+    const opts = z
+      .object({
+        min_gap_seconds: z.number().min(0.35).max(3.0).optional(),
+        pad_seconds: z.number().min(0.05).max(0.35).optional(),
+        apply: z.boolean().optional(),
+      })
+      .parse(req.body ?? {});
+    const clip = await getClip(req.params.id, req.user!.id);
+    const result = computeAutoTrimEdl({
+      clipStart: Number(clip.start_seconds ?? 0),
+      clipEnd: Number(clip.end_seconds ?? 0),
+      segments: (clip.segments ?? []) as TranscriptSegment[],
+      minGapSeconds: opts.min_gap_seconds,
+      padSeconds: opts.pad_seconds,
+    });
+    if (opts.apply && result.pauses_removed > 0) {
+      await updateClip(req.params.id, req.user!.id, { edit_segments: result.edit_segments });
+    }
+    res.json({ success: true, data: result });
   } catch (e) { next(e); }
 });
 

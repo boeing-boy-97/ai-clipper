@@ -8,9 +8,10 @@ export type CaptionStyle =
   | "pill"
   | "one_word"
   | "lime"
-  | "cinema_serif";
+  | "cinema_serif"
+  | "cine";
 
-export type LayoutMode = "crop" | "blur_bg" | "split" | "screencast" | "fit" | "auto";
+export type LayoutMode = "crop" | "blur_bg" | "split" | "screencast" | "panel" | "fit" | "auto";
 export type SpeakerCorner = "auto" | "bottom_right" | "bottom_left" | "top_right" | "top_left" | "center";
 export type ColorGrade = "none" | "vibrant" | "cinema" | "warm" | "crisp" | "bw";
 export type WatermarkPosition = "top_left" | "top_right" | "bottom_left" | "bottom_right";
@@ -57,6 +58,9 @@ export type ClipPendingStyle = {
   target_lufs?: number;
   watermark_text?: string;
   watermark_position?: WatermarkPosition;
+  remove_silences?: boolean;
+  silence_threshold_db?: number;
+  min_silence_duration?: number;
 };
 
 export type ClipSettings = {
@@ -78,6 +82,7 @@ export type ClipSettings = {
   audio_normalize?: boolean;
   watermark_text?: string;
   watermark_position?: WatermarkPosition;
+  remove_silences?: boolean;
   source_start?: number | null;
   source_end?: number | null;
   language: string;

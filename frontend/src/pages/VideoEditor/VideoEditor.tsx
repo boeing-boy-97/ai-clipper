@@ -19,6 +19,7 @@ const CAPTION_PRESET_OPTIONS = [
   { value: "pill", label: "Pill box (dark badge)" },
   { value: "one_word", label: "One word (rapid)" },
   { value: "cinema_serif", label: "Cinema serif (editorial)" },
+  { value: "cine", label: "Cine orange (Pro mode)" },
   { value: "clean", label: "Clean" },
   { value: "minimal", label: "Minimal" },
   { value: "large_social", label: "Large social" },
@@ -30,6 +31,7 @@ const LAYOUT_OPTIONS: { value: LayoutMode; label: string; hint: string }[] = [
   { value: "screencast", label: "Screencast (slides + cam)", hint: "Full-width screen/code on top, speaker cam stacked below, captions on seam." },
   { value: "blur_bg", label: "Blurred background", hint: "Sharp wide video centered over a soft blurred backdrop." },
   { value: "split", label: "Dual-speaker split (9:16)", hint: "Stacks left & right halves vertically with captions on the seam." },
+  { value: "panel", label: "Panel 2×2 grid (3–4 speakers)", hint: "Tiles 3–4 podcast/debate guests into crisp portrait cells (540×960 each)." },
   { value: "fit", label: "Letterbox fit", hint: "Shows 100% of the frame with dark studio bars." },
 ];
 
@@ -81,6 +83,11 @@ export default function VideoEditor() {
   const [audioNormalize, setAudioNormalize] = useState(true);
   const [watermarkText, setWatermarkText] = useState("");
   const [watermarkPos, setWatermarkPos] = useState<WatermarkPosition>("top_right");
+  const [removeSilences, setRemoveSilences] = useState(false);
+  const [trimBusy, setTrimBusy] = useState(false);
+  const [translateLang, setTranslateLang] = useState("hi");
+  const [translateBusy, setTranslateBusy] = useState(false);
+  const [thumbLabel, setThumbLabel] = useState("");
   const [captionText, setCaptionText] = useState("");
   const [hookText, setHookText] = useState("");
   const [hookDuration, setHookDuration] = useState(3.5);
@@ -127,6 +134,7 @@ export default function VideoEditor() {
     if (typeof ps.audio_normalize === "boolean") setAudioNormalize(ps.audio_normalize);
     if (typeof ps.watermark_text === "string") setWatermarkText(ps.watermark_text);
     if (ps.watermark_position) setWatermarkPos(ps.watermark_position);
+    if (typeof ps.remove_silences === "boolean") setRemoveSilences(ps.remove_silences);
   }
 
   useEffect(() => {
@@ -224,6 +232,7 @@ export default function VideoEditor() {
     audio_normalize: audioNormalize,
     watermark_text: watermarkText.trim(),
     watermark_position: watermarkPos,
+    remove_silences: removeSilences,
     edit_segments: editSegments.map((s) => ({
       start: Number(s.start.toFixed(2)),
       end: Number(s.end.toFixed(2)),
@@ -978,6 +987,38 @@ export default function VideoEditor() {
               <input type="checkbox" checked={fadeEdges} onChange={(e) => setFadeEdges(e.target.checked)} />
               <span>Subtle fade-in / fade-out transitions</span>
             </label>
+            <label className="editor__check">
+              <input type="checkbox" checked={removeSilences} onChange={(e) => setRemoveSilences(e.target.checked)} />
+              <span>Auto-remove silent pauses on render (FFmpeg Pro Mode)</span>
+            </label>
+            <div className="row gap-2 row--wrap" style={{ marginTop: 6, marginBottom: 8 }}>
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={trimBusy}
+                onClick={async () => {
+                  setTrimBusy(true);
+                  setErr(null);
+                  try {
+                    const res = await api.autoTrimSilences(clipId, { min_gap_seconds: 0.65 });
+                    if (res.pauses_removed > 0) {
+                      setEditSegments(res.edit_segments);
+                      setSaved(
+                        `Pro jump-cut ready: removed ${res.pauses_removed} pause(s), saved ${res.seconds_saved.toFixed(1)}s (${res.original_duration.toFixed(1)}s → ${res.trimmed_duration.toFixed(1)}s). Click 'Save & re-render' to bake.`,
+                      );
+                    } else {
+                      setSaved("No long silent pauses found in the transcript — pacing is already tight.");
+                    }
+                  } catch (e) {
+                    setErr(e instanceof Error ? e.message : "Could not analyze pauses");
+                  } finally {
+                    setTrimBusy(false);
+                  }
+                }}
+              >
+                Tighten pauses now (instant EDL)
+              </Button>
+            </div>
             <div className="editor__grid-2">
               <Field label="Brand watermark" htmlFor="ed-wm-text">
                 <input
@@ -1003,6 +1044,136 @@ export default function VideoEditor() {
                 </select>
               </Field>
             </div>
+          </div>
+
+          <div className="editor__panel-section">
+            <h2 className="editor__panel-title">Translate captions &amp; thumbnail (free)</h2>
+            <div className="editor__grid-2">
+              <Field label="Target language" htmlFor="ed-tr-lang">
+                <select
+                  id="ed-tr-lang"
+                  className="select editor__input"
+                  value={translateLang}
+                  onChange={(e) => setTranslateLang(e.target.value)}
+                >
+                  <option value="hi">Hindi (हिन्दी)</option>
+                  <option value="mr">Marathi (मराठी)</option>
+                  <option value="es">Spanish (Español)</option>
+                  <option value="fr">French (Français)</option>
+                  <option value="de">German (Deutsch)</option>
+                  <option value="pt">Portuguese</option>
+                  <option value="ar">Arabic</option>
+                  <option value="ja">Japanese</option>
+                  <option value="ko">Korean</option>
+                  <option value="zh">Chinese</option>
+                  <option value="bn">Bengali</option>
+                  <option value="ta">Tamil</option>
+                  <option value="te">Telugu</option>
+                  <option value="en">English</option>
+                </select>
+              </Field>
+              <div style={{ display: "flex", alignItems: "flex-end", gap: 6 }}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={translateBusy}
+                  onClick={async () => {
+                    setTranslateBusy(true);
+                    setErr(null);
+                    try {
+                      const out = await api.translateClipCaptions(clipId, translateLang, "srt");
+                      const blob = new Blob([out.body], { type: "application/x-subrip;charset=utf-8" });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      const safe = (title || "clip").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 50) || "clip";
+                      a.href = url;
+                      a.download = `${safe}_${translateLang}.srt`;
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                      setTimeout(() => URL.revokeObjectURL(url), 1000);
+                      setSaved(
+                        out.source === "ai"
+                          ? `Downloaded translated ${translateLang.toUpperCase()} subtitles (.srt).`
+                          : out.note || "Downloaded fallback captions (.srt).",
+                      );
+                    } catch (e) {
+                      setErr(e instanceof Error ? e.message : "Translation failed");
+                    } finally {
+                      setTranslateBusy(false);
+                    }
+                  }}
+                >
+                  Export translated .SRT
+                </Button>
+              </div>
+            </div>
+            <Field
+              label="Instant browser thumbnail overlay (100% free)"
+              htmlFor="ed-thumb-label"
+              hint="Grabs the paused video frame, burns bold text on a local canvas, and saves a PNG — zero AI cost."
+            >
+              <div className="row gap-2">
+                <input
+                  id="ed-thumb-label"
+                  className="input editor__input"
+                  maxLength={32}
+                  placeholder="e.g. STOP DOING THIS"
+                  value={thumbLabel}
+                  onChange={(e) => setThumbLabel(e.target.value)}
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={!clip?.preview_url}
+                  onClick={() => {
+                    const vid = videoRef.current;
+                    if (!vid || !vid.videoWidth) {
+                      setErr("Play or load the preview video first to grab a frame.");
+                      return;
+                    }
+                    try {
+                      const cw = vid.videoWidth;
+                      const ch = vid.videoHeight;
+                      const canvas = document.createElement("canvas");
+                      canvas.width = cw;
+                      canvas.height = ch;
+                      const ctx = canvas.getContext("2d");
+                      if (!ctx) return;
+                      if (CSS_GRADE_PREVIEW[colorGrade]) ctx.filter = CSS_GRADE_PREVIEW[colorGrade]!;
+                      ctx.drawImage(vid, 0, 0, cw, ch);
+                      ctx.filter = "none";
+                      const text = (thumbLabel.trim() || title.split(" ").slice(0, 3).join(" ")).toUpperCase();
+                      if (text) {
+                        const grad = ctx.createLinearGradient(0, ch * 0.55, 0, ch);
+                        grad.addColorStop(0, "rgba(0,0,0,0)");
+                        grad.addColorStop(1, "rgba(0,0,0,0.72)");
+                        ctx.fillStyle = grad;
+                        ctx.fillRect(0, ch * 0.55, cw, ch * 0.45);
+                        const fSize = Math.round(cw * 0.11);
+                        ctx.font = `900 ${fSize}px system-ui, -apple-system, sans-serif`;
+                        ctx.textAlign = "center";
+                        ctx.lineWidth = Math.max(8, Math.round(fSize * 0.14));
+                        ctx.strokeStyle = "#0b0b0d";
+                        ctx.fillStyle = highlightColor || "#FFE500";
+                        ctx.strokeText(text, cw / 2, ch * 0.84, cw * 0.9);
+                        ctx.fillText(text, cw / 2, ch * 0.84, cw * 0.9);
+                      }
+                      const dataUrl = canvas.toDataURL("image/png");
+                      const a = document.createElement("a");
+                      a.href = dataUrl;
+                      a.download = `${(title || "clip").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 48)}_thumb.png`;
+                      a.click();
+                      setSaved("Saved free PNG thumbnail from current video frame.");
+                    } catch {
+                      setErr("Could not export frame (storage CORS prevented pixel read). Use /tools Thumbnail Burner with an uploaded image.");
+                    }
+                  }}
+                >
+                  Save PNG
+                </Button>
+              </div>
+            </Field>
           </div>
 
           {err && <InlineError>{err}</InlineError>}

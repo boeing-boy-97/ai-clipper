@@ -66,7 +66,10 @@ export function createAuthenticateMiddleware(deps: {
     rawKey: string,
   ) => Promise<{ id: string; email?: string; scopes?: string[] } | null>;
   checkSuspended: (userId: string) => Promise<boolean>;
+  /** Set false on JSON-RPC endpoints (e.g. `POST /mcp`) that enforce per-tool read/write/publish scopes directly. */
+  enforceMethodScope?: boolean;
 }) {
+  const enforceMethodScope = deps.enforceMethodScope !== false;
   return async function authenticateMiddleware(req: Request, _res: Response, next: NextFunction) {
     try {
       const apiKeyHeader = typeof req.headers["x-api-key"] === "string" ? req.headers["x-api-key"].trim() : "";
@@ -81,7 +84,7 @@ export function createAuthenticateMiddleware(deps: {
           throw forbidden("This account is suspended. Contact the workspace owner.");
         }
         const scopes = keyUser.scopes ?? ["read"];
-        const needed = MUTATING_METHODS.has(req.method.toUpperCase()) ? "write" : "read";
+        const needed = enforceMethodScope && MUTATING_METHODS.has(req.method.toUpperCase()) ? "write" : "read";
         if (!scopes.includes(needed)) {
           throw forbidden(`API key lacks required '${needed}' scope`);
         }
@@ -107,4 +110,12 @@ export const authenticate = createAuthenticateMiddleware({
   resolveToken: getUserFromToken,
   resolveApiKey: resolveApiKeyUser,
   checkSuspended: isSuspended,
+});
+
+/** Allows read-only `cf_live_*` keys onto JSON-RPC `POST /mcp` so per-tool scopes govern. */
+export const authenticateMcp = createAuthenticateMiddleware({
+  resolveToken: getUserFromToken,
+  resolveApiKey: resolveApiKeyUser,
+  checkSuspended: isSuspended,
+  enforceMethodScope: false,
 });

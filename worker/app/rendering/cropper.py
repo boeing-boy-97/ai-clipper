@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 
 from app.rendering.effects import color_grade_filter, fade_edges_filter, subtitle_trim_filter
+from app.rendering.panel_layout import build_panel_filtergraph
 
 OUTPUT = {
     "9:16": (1080, 1920),
@@ -23,7 +24,7 @@ OUTPUT = {
     "16:9": (1920, 1080),
 }
 
-SAFE_LAYOUTS = frozenset({"crop", "blur_bg", "split", "screencast", "fit", "auto"})
+SAFE_LAYOUTS = frozenset({"crop", "blur_bg", "split", "screencast", "panel", "fit", "auto"})
 SAFE_SPEAKER_CORNERS = frozenset({"auto", "bottom_right", "bottom_left", "top_right", "top_left", "center"})
 
 
@@ -52,7 +53,7 @@ def write_layout_sidecar(video_path: Path, layout_mode: str, duration_seconds: f
                     "start": 0.0,
                     "end": round(max(0.0, float(duration_seconds)), 3),
                     "layout": layout_mode,
-                    "caption_seam": layout_mode in {"split", "screencast"},
+                    "caption_seam": layout_mode in {"split", "screencast", "panel"},
                 }
             ],
             "source_subtitle_trim": round(float(subtitle_trim or 0.0), 4),
@@ -105,6 +106,8 @@ def build_layout_graph(
     fade_edges: bool = False,
     duration_seconds: float = 0.0,
     punch_in_filter: str | None = None,
+    edl_filter: str | None = None,
+    panel_centers: list[float] | None = None,
 ) -> tuple[str, bool]:
     """Build either a simple `-vf` chain (`is_complex=False`) or a `-filter_complex` graph.
 
@@ -118,6 +121,8 @@ def build_layout_graph(
     pre_chain = f"{pre}," if pre else ""
 
     post_parts: list[str] = []
+    if edl_filter:
+        post_parts.append(edl_filter)
     grade = color_grade_filter(color_grade)
     if grade:
         post_parts.append(grade)
@@ -169,6 +174,18 @@ def build_layout_graph(
             f"[scr_bg][scr_fg]overlay=(W-w)/2:(H-h)/2,setsar=1[top_scr];"
             f"[cam_raw]{cam_crop}[bot_cam];"
             f"[top_scr][bot_cam]vstack=inputs=2,drawbox=x=0:y={half_h - 2}:w={w}:h=4:color=0x0D0D0D@0.85:t=fill,setsar=1{tail}{output_label}"
+        )
+        return graph, True
+
+    if mode == "panel" and aspect_ratio == "9:16":
+        graph = build_panel_filtergraph(
+            input_label=input_label,
+            output_label=output_label,
+            width=w,
+            height=h,
+            speaker_centers=panel_centers,
+            pre_chain=pre_chain,
+            tail=tail,
         )
         return graph, True
 

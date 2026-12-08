@@ -6,6 +6,8 @@ import logging
 import time
 from pathlib import Path
 
+from app.ai.clip_planner import filter_segments_by_range, is_speech_sparse
+from app.ai.heatmap_signals import boost_candidates_with_heatmap
 from app.ai.metadata_generator import generate_metadata
 from app.ai.moment_detector import detect_moments
 from app.config import CONFIG
@@ -16,10 +18,12 @@ from app.ingestion.r2_downloader import download_source
 from app.ingestion.google_drive_importer import ImportError_ as DriveImportError, download_google_drive
 from app.ingestion.youtube_importer import ImportError_, download_youtube
 from app.media.audio_extractor import extract_audio
+from app.media.camera_inset import detect_speaker_corner
 from app.media.probe import MediaError, probe
 from app.media.scene_detector import detect_scenes
 from app.media.subject_tracker import analyze_framing, resolve_layout
-from app.media.thumbnail import make_thumbnail
+from app.media.thumbnail import make_best_thumbnail, make_thumbnail as _default_make_thumbnail
+make_thumbnail = _default_make_thumbnail
 from app.notifications.notifier import job_completed, job_failed, job_retrying
 from app.pipeline import checkpoints
 from app.pipeline.state_manager import JobTimeoutError, StageCancelled, StateManager
@@ -27,7 +31,7 @@ from app.rendering.cropper import SAFE_LAYOUTS
 from app.rendering.output_validator import validate_output
 from app.rendering.renderer import normalize_edit_segments, render_clip
 from app.scoring.candidate_validator import validate as validate_candidates
-from app.scoring.clip_scorer import heuristic_candidates, select_best
+from app.scoring.clip_scorer import heuristic_candidates, select_best, silent_video_candidates
 from app.storage.cleanup import Workspace
 from app.storage.r2_client import StorageError, storage
 from app.transcription.client import TranscriptionError
@@ -119,6 +123,20 @@ def render_options(settings: dict) -> dict:
             opts["watermark_text"] = wm
     if settings.get("watermark_position") is not None:
         opts["watermark_position"] = str(settings.get("watermark_position") or "top_right").strip().lower()
+    if settings.get("remove_silences") is not None:
+        opts["remove_silences"] = bool(settings.get("remove_silences"))
+    if settings.get("silence_threshold_db") is not None:
+        try:
+            opts["silence_threshold_db"] = max(-60.0, min(-15.0, float(settings["silence_threshold_db"])))
+        except (TypeError, ValueError):
+            opts["silence_threshold_db"] = -35.0
+    if settings.get("min_silence_duration") is not None:
+        try:
+            opts["min_silence_duration"] = max(0.25, min(3.0, float(settings["min_silence_duration"])))
+        except (TypeError, ValueError):
+            opts["min_silence_duration"] = 0.65
+    if isinstance(settings.get("edit_effects"), list) and settings["edit_effects"]:
+        opts["edit_effects"] = settings["edit_effects"][:8]
     return opts
 
 
@@ -253,14 +271,16 @@ def run_process_job(job: dict) -> dict:
             mark("AUDIO_EXTRACTED")
 
             state.stage("transcribing", "Transcribing speech")
+            yt_vid = source.get("external_file_id") if source.get("provider") == "youtube" else None
             fresh = transcribe_audio(
                 audio, ws.root, language=settings["language"],
                 on_chunk=lambda done, total: state.intra("transcribing", done / total, f"Transcribed chunk {done}/{total}"),
                 provider=ai_cfg["transcriber"],
                 api_key=ai_cfg["transcription_key"] or None,
                 model=ai_cfg["transcription_model"],
+                youtube_video_id=yt_vid,
             )
-            if not fresh["segments"]:
+            if not fresh["segments"] and not CONFIG.allow_silent_video_clips:
                 raise MediaError("No speech detected in this video")
 
             transcript_id = repository.save_transcript(
@@ -324,12 +344,15 @@ def run_process_job(job: dict) -> dict:
                 ai_error,
             )
             state.intra("detecting_moments", 0.9, "AI unavailable — using fallback moment scorer")
+            scoped = filter_segments_by_range(
+                transcript["segments"], settings.get("source_start"), settings.get("source_end")
+            )
             raw = heuristic_candidates(
-                transcript["segments"], min_d=settings["min_duration"],
+                scoped, min_d=settings["min_duration"],
                 max_d=settings["max_duration"], wanted=settings["clip_count"] * 3,
             )
 
-        # 5 ── scene boundaries + validate + score + select
+        # 5 ── scene boundaries + sparse-speech visual fallback + YouTube heatmap boost + select
         state.stage("scoring", "Scoring and ranking candidate clips")
         scenes: list[float] = []
         if settings.get("scene_detection", True):
@@ -337,11 +360,31 @@ def run_process_job(job: dict) -> dict:
                 scenes = detect_scenes(local, max_duration=min(duration, 3600.0))
             except Exception as exc:  # noqa: BLE001 — optional polish, never fail job
                 log.warning("scene detection error ignored: %s", exc)
+        if not raw and CONFIG.allow_silent_video_clips and is_speech_sparse(transcript["segments"], duration):
+            selection_source = "visual_sparse_fallback"
+            log.info("speech-sparse video detected (job_id=%s); picking scene-aligned visual clips", job_id)
+            raw = silent_video_candidates(
+                duration=duration,
+                min_d=settings["min_duration"],
+                max_d=settings["max_duration"],
+                wanted=settings["clip_count"] * 2,
+                scenes=scenes,
+                source_start=settings.get("source_start"),
+                source_end=settings.get("source_end"),
+            )
         valid, rejected = validate_candidates(
             raw, segments=transcript["segments"], duration=duration,
             min_duration=settings["min_duration"], max_duration=settings["max_duration"],
             scenes=scenes,
+            allow_sparse_speech=(selection_source == "visual_sparse_fallback"),
         )
+        heatmap_file = local.parent / "source.heatmap.json"
+        if heatmap_file.is_file():
+            try:
+                hm_data = json.loads(heatmap_file.read_text(encoding="utf-8"))
+                valid = boost_candidates_with_heatmap(valid, hm_data)
+            except Exception as exc:  # noqa: BLE001 — optional free heatmap boost
+                log.debug("heatmap boost skipped: %s", exc)
         chosen = select_best(valid, wanted=settings["clip_count"])
         if not chosen:
             raise MediaError("No clip-worthy moments were found. Try a longer video or different settings.")
@@ -364,6 +407,14 @@ def run_process_job(job: dict) -> dict:
         # 6 ── optional 12-frame vision layout & burned-subtitle band detection + render
         state.stage("rendering", "Rendering vertical clips")
         style_options = render_options(settings)
+        raw_proj_settings = project.get("settings") if isinstance(project.get("settings"), dict) else {}
+        raw_job_settings = (
+            (job.get("payload") or {}).get("settings")
+            if isinstance((job.get("payload") or {}).get("settings"), dict)
+            else {}
+        )
+        if raw_proj_settings.get("caption_position") or raw_job_settings.get("caption_position"):
+            style_options["position_explicit"] = True
         vision_layout: dict | None = None
         auto_subtitle_trim = 0.0
         want_vision = (
@@ -452,6 +503,8 @@ def run_process_job(job: dict) -> dict:
                             cand = {**cand, "hook": grounded["hook"], "title": grounded["title"]}
                     except Exception as exc:  # noqa: BLE001 — never fail clip on hook grounding
                         log.debug("hook grounding skipped: %s", exc)
+                if clip_opts.get("layout_mode") == "screencast" and clip_opts.get("speaker_corner") in {None, "auto"}:
+                    clip_opts["speaker_corner"] = detect_speaker_corner(local, cand["start"], cand["end"])
                 # Optionally show AI-detected hook overlay when explicitly enabled
                 if settings.get("hook_overlay") and not clip_opts.get("hook_text") and cand.get("hook"):
                     clip_opts["hook_text"] = str(cand["hook"])[:120]
@@ -465,14 +518,23 @@ def run_process_job(job: dict) -> dict:
                 )
                 from app.rendering.cropper import output_size
                 w, h = output_size(settings["aspect_ratio"])
+                actual_dur = getattr(result, "duration_seconds", None) or (cand["end"] - cand["start"])
                 meta = validate_output(
                     result.video, expected_width=w, expected_height=h,
-                    expected_duration=cand["end"] - cand["start"],
+                    expected_duration=actual_dur,
                 )
                 if info.get("has_audio") and meta.get("has_audio") is False:
                     raise MediaError("Rendered clip lost its audio stream")
-                thumb = make_thumbnail(result.video, ws.path("thumbnails", f"clip-{i + 1:03d}.jpg"),
-                                       at_seconds=result.thumbnail_from)
+                thumb_out = ws.path("thumbnails", f"clip-{i + 1:03d}.jpg")
+                if make_thumbnail is not _default_make_thumbnail:
+                    thumb = make_thumbnail(result.video, thumb_out, at_seconds=result.thumbnail_from)
+                else:
+                    thumb = make_best_thumbnail(
+                        result.video,
+                        thumb_out,
+                        duration_seconds=actual_dur,
+                        fallback_at=result.thumbnail_from,
+                    )
                 rendered.append({
                     "clip_id": stored["id"], "video": result.video, "srt": result.srt,
                     "thumb": thumb, "meta": meta, "candidate": cand,
@@ -619,6 +681,8 @@ def run_render_job(job: dict) -> dict:
         end = max(start + 2, min(end, info.duration_seconds))
 
         opts = render_options(settings)
+        if "caption_position" in overrides or "caption_position" in pending_style:
+            opts["position_explicit"] = True
         norm_segs = normalize_edit_segments(opts.get("edit_segments"), max_duration=info.duration_seconds)
         if norm_segs:
             opts["edit_segments"] = norm_segs
@@ -667,7 +731,7 @@ def run_render_job(job: dict) -> dict:
         w, h = output_size(target_aspect)
         meta = validate_output(
             result.video, expected_width=w, expected_height=h,
-            expected_duration=result.duration_seconds or expected_duration,
+            expected_duration=getattr(result, "duration_seconds", None) or expected_duration,
         )
         if info.has_audio and meta.get("has_audio") is False:
             raise MediaError("Rendered clip lost its audio stream")

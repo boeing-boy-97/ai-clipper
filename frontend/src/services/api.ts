@@ -333,8 +333,7 @@ export const api = {
   downloadCaptions: async (clipId: string, format: "srt" | "vtt" | "txt" | "json", title = "clip") => {
     const authMod = await import("./auth");
     const tok = await authMod.refreshIdToken();
-    const base = (_API_BASE?.trim().replace(/\/+$/, "") ?? "") + "/api/v1";
-    const res = await fetch(`${base}/clips/${clipId}/captions?format=${format}`, {
+    const res = await fetch(`${BASE}/clips/${clipId}/captions?format=${format}`, {
       headers: tok ? { Authorization: `Bearer ${tok}` } : {},
     });
     if (!res.ok) throw new Error(`Caption export failed (HTTP ${res.status})`);
@@ -350,6 +349,16 @@ export const api = {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   },
+
+  autoTrimSilences: (clipId: string, opts?: { min_gap_seconds?: number; pad_seconds?: number; apply?: boolean }) =>
+    request<{
+      edit_segments: Array<{ start: number; end: number }>;
+      original_duration: number;
+      trimmed_duration: number;
+      seconds_saved: number;
+      pauses_removed: number;
+      basis: "words" | "segments" | "none";
+    }>(`/clips/${clipId}/auto-trim-silences`, { method: "POST", body: JSON.stringify(opts ?? {}) }),
 
   generateStudioTitles: (body: {
     project_id?: string;
@@ -381,6 +390,122 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ project_id: projectId, max_chapters: maxChapters }),
     }),
+
+  generateStudioDescription: (projectId: string, language?: string) =>
+    request<{
+      source: "ai" | "deterministic_fallback";
+      model: string | null;
+      description: string;
+      summary: string;
+      takeaways: string[];
+      hashtags: string[];
+      chapters: Array<{ timestamp: string; start_seconds: number; title: string }>;
+    }>("/studio/description", {
+      method: "POST",
+      body: JSON.stringify({ project_id: projectId, language }),
+    }),
+
+  translateClipCaptions: (clipId: string, targetLanguage: string, format: "srt" | "vtt" | "txt" | "json" = "srt") =>
+    request<{
+      source: "ai" | "deterministic_fallback";
+      model: string | null;
+      target_language: string;
+      note?: string;
+      format: string;
+      extension: string;
+      content_type: string;
+      body: string;
+    }>("/studio/translate-captions", {
+      method: "POST",
+      body: JSON.stringify({ clip_id: clipId, target_language: targetLanguage, format }),
+    }),
+
+  generateStudioScript: (body: {
+    topic: string;
+    audience?: string;
+    tone?: "energetic" | "educational" | "story" | "contrarian" | "minimal";
+    duration_seconds?: number;
+    cta?: string;
+  }) =>
+    request<{
+      source: "ai" | "deterministic_fallback";
+      model: string | null;
+      title: string;
+      hook_line: string;
+      duration_seconds: number;
+      beats: Array<{
+        section: string;
+        start_seconds: number;
+        end_seconds: number;
+        spoken_line: string;
+        visual_note: string;
+        on_screen_text: string;
+      }>;
+      full_voiceover: string;
+    }>("/studio/script", { method: "POST", body: JSON.stringify(body) }),
+
+  /** Anonymous zero-cost public endpoints under `/api/v1/tools/*` (no auth token required). */
+  publicTools: {
+    checkYoutube: async (url: string) => {
+      const res = await fetch(`${BASE}/tools/youtube-check`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json?.error?.message ?? `Validation failed (HTTP ${res.status})`);
+      }
+      return json.data as {
+        video_id: string;
+        title: string;
+        channel: string;
+        thumbnail: string;
+        duration_seconds: number | null;
+        download_supported: boolean;
+        thumbnails: { maxres: string; sd: string; hq: string; mq: string };
+      };
+    },
+    youtubeMetadata: async (topic: string, brief?: string) => {
+      const res = await fetch(`${BASE}/tools/youtube-metadata`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic, brief }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json?.error?.message ?? `Failed (HTTP ${res.status})`);
+      return json.data as {
+        source: "ai" | "deterministic_fallback";
+        model: string | null;
+        note?: string;
+        options: Array<{ title: string; thumbnail_text: string; angle: string; score: number; char_count: number; mobile_safe: boolean }>;
+        hashtags: string[];
+      };
+    },
+    shortScript: async (body: {
+      product_or_topic: string;
+      audience?: string;
+      tone?: "energetic" | "educational" | "story" | "contrarian" | "minimal";
+      duration_seconds?: number;
+      cta?: string;
+    }) => {
+      const res = await fetch(`${BASE}/tools/short-script`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json?.error?.message ?? `Failed (HTTP ${res.status})`);
+      return json.data as {
+        source: "ai" | "deterministic_fallback";
+        title: string;
+        hook_line: string;
+        duration_seconds: number;
+        beats: Array<{ section: string; start_seconds: number; end_seconds: number; spoken_line: string; visual_note: string; on_screen_text: string }>;
+        full_voiceover: string;
+      };
+    },
+  },
 
   scheduleWeek: (body: {
     clip_ids: string[];

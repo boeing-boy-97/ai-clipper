@@ -14,8 +14,9 @@ export type ClipSettings = {
     | "pill"
     | "one_word"
     | "lime"
-    | "cinema_serif";
-  layout_mode?: "crop" | "blur_bg" | "split" | "screencast" | "fit" | "auto";
+    | "cinema_serif"
+    | "cine";
+  layout_mode?: "crop" | "blur_bg" | "split" | "screencast" | "panel" | "fit" | "auto";
   speaker_corner?: "auto" | "bottom_right" | "bottom_left" | "top_right" | "top_left" | "center";
   auto_reframe?: boolean;
   hook_overlay?: boolean;

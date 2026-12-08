@@ -51,11 +51,14 @@ const OwnerPanel = lazy(() => import("./pages/OwnerPanel/OwnerPanel").then((m) =
 const AccountSettings = lazy(() =>
   import("./pages/AccountSettings/AccountSettings").then((m) => ({ default: m.default })),
 );
+const FreeTools = lazy(() =>
+  import("./pages/FreeTools/FreeTools").then((m) => ({ default: m.default })),
+);
 
 // Auth screens reachable without a session — including the email-linked
 // flows (/reset-password, /verify-email) that a logged-out user opens from
-// an emailed link, and /forgot-password which is just a form.
-const PUBLIC = ["/", "/login", "/signup", "/forgot-password", "/reset-password", "/verify-email"];
+// an emailed link, /forgot-password, and public zero-cost creator /tools.
+const PUBLIC = ["/", "/tools", "/login", "/signup", "/forgot-password", "/reset-password", "/verify-email"];
 
 /** Route-level Suspense fallback so lazy chunks never produce a blank screen. */
 function PageFallback() {
@@ -77,6 +80,7 @@ function PageFallback() {
  */
 const PUBLIC_AUTH_SAFE_PATHS = new Set([
   "/",
+  "/tools",
   "/login",
   "/signup",
   "/forgot-password",
@@ -91,7 +95,7 @@ export default function Root() {
   const location = useLocation();
 
   // Only load the auth/Firebase chunk when the route can need a session.
-  const authEnabled = location.pathname !== "/";
+  const authEnabled = location.pathname !== "/" && location.pathname !== "/tools";
 
   return (
     <LazyAuthProvider enabled={authEnabled}>
@@ -135,6 +139,11 @@ function App() {
       description:
         "ClipForge AI turns one long video into a month of vertical shorts: transcription, moment scoring, captioned rendering and approved publishing to YouTube and Instagram.",
     },
+    "/tools": {
+      title: "Free Creator Studio Tools",
+      description:
+        "100% free YouTube URL checker, HD thumbnail downloader, 1280x720 browser thumbnail text burner, title brainstormer, and short-form script builder.",
+    },
     "/login": { title: "Sign in", description: "Sign in to your ClipForge AI workspace.", noindex: true },
     "/signup": { title: "Create account", description: "Create your ClipForge AI workspace.", noindex: true },
   };
@@ -173,6 +182,14 @@ function App() {
   return (
     <Routes>
       <Route path="/" element={<Landing />} />
+      <Route
+        path="/tools"
+        element={
+          <Suspense fallback={<PageFallback />}>
+            <FreeTools />
+          </Suspense>
+        }
+      />
       <Route
         path="/login"
         element={

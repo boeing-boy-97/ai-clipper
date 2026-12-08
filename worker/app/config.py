@@ -276,9 +276,16 @@ class Config:
     # Media
     ffmpeg: str = _clean("FFMPEG_BIN", "ffmpeg")
     ffprobe: str = _clean("FFPROBE_BIN", "ffprobe")
+    ffmpeg_encoder: str = _clean("FFMPEG_ENCODER", "x264")
     max_video_size_mb: int = int(_clean("MAX_VIDEO_SIZE_MB", "2048"))
     max_video_duration: int = int(_clean("MAX_VIDEO_DURATION_SECONDS", "7200"))
     max_concurrent_jobs: int = max(1, int(_clean("MAX_CONCURRENT_JOBS", "1")))
+    # Optional host-local TTL + LRU cache for downloaded YouTube sources (off unless set)
+    source_cache_dir: str = _clean("SOURCE_CACHE_DIR", "")
+    source_cache_hours: float = float(_clean("SOURCE_CACHE_HOURS", "48"))
+    source_cache_max_gb: float = float(_clean("SOURCE_CACHE_MAX_GB", "20"))
+    # Allow visual/scene-aligned clip picking for silent/gaming/B-roll videos with sparse speech
+    allow_silent_video_clips: bool = _bool("ALLOW_SILENT_VIDEO_CLIPS", True)
 
     # YouTube ingestion — opt-in on BOTH backend API and worker (both default False).
     youtube_download_enabled: bool = _bool("YOUTUBE_DOWNLOAD_ENABLED", False)
@@ -329,8 +336,8 @@ def validate() -> list[str]:
             problems.append("CREDENTIAL_ENCRYPTION_KEY must be valid base64 encoding 32 bytes")
     if CONFIG.worker_poll_seconds <= 0:
         problems.append("WORKER_POLL_SECONDS must be greater than 0")
-    if CONFIG.transcriber not in {"groq", "openai", "local"}:
-        problems.append("TRANSCRIBE_PROVIDER must be groq, openai, or local")
+    if CONFIG.transcriber not in {"groq", "openai", "local", "youtube_captions", "free"}:
+        problems.append("TRANSCRIBE_PROVIDER must be groq, openai, local, youtube_captions, or free")
     if (
         CONFIG.transcriber in {"groq", "openai"}
         and not CONFIG.groq_api_key
